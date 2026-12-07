@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 
 from .coingecko import PoolSnapshot
+
+if TYPE_CHECKING:
+    from .security import TokenSecurityReport
 
 # Канонические адреса известных токенов Solana для обнаружения поддельных клонов по символу.
 CANONICAL_SOLANA_MINTS: dict[str, str] = {
@@ -66,6 +69,12 @@ class TruthReport:
     horizon_minutes: int
     warnings: list[str]
     reasons: list[str]
+    security_checked: bool = False
+    mint_authority_disabled: bool | None = None
+    freeze_authority_disabled: bool | None = None
+    rugcheck_score: float | None = None
+    security_penalty: int = 0
+    rugcheck_risks: list[str] | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -87,6 +96,7 @@ def analyze_pool(
     symbol_index: dict[str, list[PoolSnapshot]] | None = None,
     now_utc: datetime | None = None,
     horizon_minutes: int = 60,
+    security: "TokenSecurityReport | None" = None,
 ) -> TruthReport:
     """Вычислить прозрачный Truth Score (0..100) и прогноз по данным CoinGecko Onchain API."""
     now = now_utc or datetime.now(timezone.utc)
@@ -185,9 +195,34 @@ def analyze_pool(
     elif -8 <= pool.change_h1_pct <= 35 and pool.volume_h1_usd > 5_000:
         stability = min(25, stability + 2)
 
-    score = max(0, min(100, liq + flow + clone + stability))
+    # Краткосрочный памп/дамп всплеск за 5 минут на тонком рынке
+    if pool.volume_h1_usd > 0 and pool.volume_m5_usd >= pool.volume_h1_usd * 0.78 and abs(pool.change_m5_pct) >= 45:
+        stability = max(0, stability - 5)
+        warnings.append(f"Всплеск импульса 5м ({pool.change_m5_pct:+.1f}%, {pool.volume_m5_usd / pool.volume_h1_usd:.0%} объёма часа)")
 
-    if clone == 0 or score < 38:
+    # Учёт ончейн-проверки прав токена (Solana RPC + RugCheck API)
+    sec_checked = False
+    mint_disabled: bool | None = None
+    freeze_disabled: bool | None = None
+    rc_score: float | None = None
+    sec_penalty = 0
+    rc_risks: list[str] | None = None
+    critical_sec_fail = False
+    if security is not None and security.checked:
+        sec_checked = True
+        mint_disabled = security.mint_authority_disabled
+        freeze_disabled = security.freeze_authority_disabled
+        rc_score = security.rugcheck_score
+        sec_penalty = int(security.security_penalty)
+        rc_risks = list(security.rugcheck_risks)
+        warnings.extend(security.warnings)
+        reasons.extend(security.reasons)
+        if mint_disabled is False or freeze_disabled is False:
+            critical_sec_fail = True
+
+    score = max(0, min(100, (liq + flow + clone + stability) - sec_penalty))
+
+    if clone == 0 or critical_sec_fail or score < 38:
         verdict = "HIGH_RISK_NOISE"
         direction = "DOWN_OR_AVOID"
     elif score >= 74 and pool.change_h1_pct >= 0 and pool.buys_h1 >= pool.sells_h1:
@@ -223,4 +258,10 @@ def analyze_pool(
         horizon_minutes=horizon_minutes,
         warnings=warnings,
         reasons=reasons,
+        security_checked=sec_checked,
+        mint_authority_disabled=mint_disabled,
+        freeze_authority_disabled=freeze_disabled,
+        rugcheck_score=rc_score,
+        security_penalty=sec_penalty,
+        rugcheck_risks=rc_risks,
     )

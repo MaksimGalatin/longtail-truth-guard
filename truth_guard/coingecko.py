@@ -189,6 +189,22 @@ class CoinGeckoSolanaClient:
         item = data.get("data")
         return PoolSnapshot.from_api_item(item, source=self.source_label) if item else None
 
+    def fetch_token_pools(self, token_address: str, page: int = 1) -> list[PoolSnapshot]:
+        """Получить пулы ликвидности Solana для конкретного mint-адреса токена."""
+        data = self._get_json(f"networks/{self.network}/tokens/{token_address}/pools", {"page": page})
+        return [PoolSnapshot.from_api_item(x, source=self.source_label) for x in (data.get("data") or [])]
+
+    def fetch_token_info(self, token_address: str) -> dict[str, Any] | None:
+        """Получить метаданные токена (symbol, name, fdv, gt_score, coingecko_coin_id)."""
+        data = self._get_json(f"networks/{self.network}/tokens/{token_address}")
+        item = data.get("data")
+        return dict(item.get("attributes") or {}) if isinstance(item, dict) else None
+
+    def search_pools(self, query: str, page: int = 1) -> list[PoolSnapshot]:
+        """Поиск пулов по символу, названию или адресу на Solana."""
+        data = self._get_json("search/pools", {"query": query.strip(), "network": self.network, "page": page})
+        return [PoolSnapshot.from_api_item(x, source=self.source_label) for x in (data.get("data") or [])]
+
     def fetch_pool_ohlcv(
         self,
         pool_address: str,
