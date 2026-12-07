@@ -1,52 +1,81 @@
 # LongTail Truth Guard
 
-Verifiable Solana long-tail token intelligence, on-chain mint security verification, clone/wash-trading filter, and pre-move cryptographic prediction ledger built for the **Long Tail Hackathon (CoinGecko × Superteam, Trading & Financial Markets track)**.
+> **Pre-Move Solana Long-Tail Token Risk, Clone/Homoglyph, Wash-Trading & On-Chain Audit Engine with Hash-Chained Ed25519 + Merkle Proofs**
+>
+> **Data by CoinGecko API** · Built by **Maksim Galatin (CODE Eternal LLC)** for the **CoinGecko × Superteam Long Tail Hackathon**.
 
-**Data by CoinGecko API**
+---
 
-## What It Does
-1. **CoinGecko Onchain / Analyst API Integration (`truth_guard/coingecko.py`)**:
-   - Supports CoinGecko Analyst/Pro API (`https://pro-api.coingecko.com/api/v3/onchain/...` via `x-cg-pro-api-key`) and public GeckoTerminal fallback (`https://api.geckoterminal.com/api/v2/...`).
-   - Supports live trending/new pool discovery, pool details, token pool lookup by mint address, ticker search, and historical OHLCV candles.
-2. **Zero-Cost On-Chain Security Gate (`truth_guard/security.py`)**:
-   - Directly queries **Solana RPC `getAccountInfo` (`jsonParsed`)** to verify `mintAuthority === null`, `freezeAuthority === null`, and Token-2022 dangerous extensions (`permanentDelegate`, `transferHook`).
-   - Queries **RugCheck Summary API (`api.rugcheck.xyz`)** without an API key to flag unlocked LP, mutable metadata, or concentrated holder risks.
-3. **Transparent Quality & Anti-Noise Engine (`truth_guard/analyzer.py`)**:
-   - **Liquidity & Depth (0–25)**: Pool reserve depth and FDV/Liquidity distortion guard.
-   - **Organic Flow vs. Wash-Trading (0–25)**: Analyzes `buys`, `sells`, `buyers`, `sellers`, and `unique_traders` per hour to catch single-bot wash loops.
-   - **Clone & Impersonator Detector (0–25)**: Verifies mint addresses against canonical Solana tokens (`SOL`, `USDC`, `JUP`, `BONK`, `WIF`, `RAY`, etc.) and cross-checks duplicate tickers in the batch.
-   - **Age & Momentum Stability (0–25)**: Pool maturity, 1h volatility, and 5-minute pump/dump spike guard.
-   - **On-Chain Security Penalty (0..60)**: Active Mint/Freeze authorities immediately trigger `HIGH_RISK_NOISE` (`DOWN_OR_AVOID`).
-4. **Pre-Move Ed25519 + Solana Memo Anchoring & Proof Bundles (`truth_guard/ledger.py`, `truth_guard/service.py`)**:
-   - Canonicalizes every forecast before the price horizon, hashes with `SHA-256`, signs locally with `Ed25519` (`solders`), and optionally anchors `LTTG:v1:<sha256>:<deadline>` via Solana Memo (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`).
-   - Automatically resolves due forecasts against real **CoinGecko Onchain OHLCV** candles and exports standalone JSON Proof Bundles (`export`).
-5. **MCP Stdio Server (`truth_guard/mcp_server.py`) + XSS-Hardened Web Dashboard (`truth_guard/server.py`)**:
-   - Exposes `lttg_scan_pools`, `lttg_inspect_token`, `lttg_resolve_forecasts`, and `lttg_verify_proof` over JSON-RPC 2.0 `stdio` (`truth-guard-mcp`).
+## Why LongTail Truth Guard?
 
-## Quickstart
+Most Solana long-tail scanners show trailing price tickers without filtering fake ticker clones, Unicode homoglyph spoofs, single-sided honeypots, mutable metadata, or active mint/freeze authorities—and almost none keep a **cryptographically verifiable, tamper-evident pre-move track record**.
+
+**LongTail Truth Guard** filters noise *before* capital enters, scores every pool from `0` to `100`, verifies on-chain authorities at `$0` RPC cost, simulates `xy=k` slippage, backtests momentum on live CoinGecko OHLCV candles, and signs every call in a **hash-chained Ed25519 + Merkle SQLite ledger** with optional **Solana Memo anchoring**.
+
+---
+
+## 30 Core Capabilities
+
+1. **Top-1 / Top-10 Holder Concentration & HHI** via Solana RPC `getTokenLargestAccounts`.
+2. **LP Burn & Lock Verification** via RugCheck `markets[].lp.lpLockedPct`.
+3. **Metaplex Metadata Immutability Decoder (`isMutable` & `updateAuthority`)** directly from PDA Borsh bytes.
+4. **Unicode Homoglyph & Typo-Squat Detector** (catches Cyrillic/Greek lookalikes like `ВОNK` and zero-width characters).
+5. **`xy=k` Slippage Curve Simulator** for `$100`, `$1,000`, and `$10,000` order sizes.
+6. **Token-2022 `transferFeeConfig` + One-Sided Honeypot Detector** (`buys >= 15` with `sells == 0`).
+7. **OHLCV Microstructure Engine** (upper-wick pump-dump trap ratio, realized volatility, volume Z-score).
+8. **Thread-Safe `TTLCache` + HTTP `429 Retry-After` Backoff**.
+9. **Rolling OHLCV Historical Backtester** (Win Rate, Strategy Return vs Buy-and-Hold, Alpha, Max Drawdown).
+10. **Probabilistic Calibration (`Brier Score`)** alongside raw accuracy %.
+11. **Noise-Reduction Lift Metric** (quantifies score improvement after filtering `HIGH_RISK_NOISE`).
+12. **Cross-DEX Best-Execution Ranker & Price Spread Detector** (Raydium vs Orca vs Meteora).
+13. **Sybil / Bot Flow Fingerprinting** (`buys/buyer` and `sells/seller` asymmetry).
+14. **Three Selectable Risk Profiles**: `CONSERVATIVE`, `BALANCED`, `DEGEN_GUARD`.
+15. **Merkle Batch Proofs** across committed forecasts with per-record inclusion proofs.
+16. **Standalone Offline Proof Receipt Verifier** (`truth-guard verify --file receipt.json`).
+17. **Hash-Chained Audit Log (`prev_record_sha256`)** preventing silent backfill or deletion.
+18. **Automated Post-Mortem Failure Explainer** written on missed horizon targets.
+19. **On-Chain Solana Memo Verifier** (`getTransaction` check for anchored forecast hashes).
+20. **Anomaly Watchlist & Webhook Alerts** (authority re-activation, `>= 30%` liquidity drop, score drops).
+21. **Interactive Zero-Dependency SVG OHLCV Chart** in the local dashboard (strict CSP preserved).
+22. **Expandable Deep-Dive Audit Cards** showing sub-scores `L/F/C/S` and full telemetry.
+23. **CSV-Injection-Safe Export (`export-csv`)** neutralizing `=`, `+`, `-`, `@` formulas.
+24. **Full REST API** (`/api/scan`, `/api/inspect`, `/api/backtest`, `/api/compare`, `/api/watchlist`, `/api/merkle`, `/api/export-csv`, `/api/demo`, `/api/health`).
+25. **Stdio MCP Server (`truth-guard-mcp`)** exposing **8 tools** and **2 resources** (`truthguard://stats`, `truthguard://demo`).
+26. **Deterministic `DEMO_REPLAY` Showcase (`truth-guard demo`)** clearly marked separate from `LIVE`.
+27. **Multi-Format CLI Output (`--format table|json|markdown`)**.
+28. **GitHub Actions CI + Dockerfile + Docker Compose**.
+29. **Full Architecture Diagram & Documentation (`ARCHITECTURE.md`)**.
+30. **Automated Test Suite (`pytest`)** covering scoring, security parsers, crypto proofs, and web/MCP endpoints.
+
+---
+
+## Quick Start (30 Seconds)
+
 ```bash
-# Scan live trending Solana pools with on-chain RPC + RugCheck audit
-python -m truth_guard.cli scan --mode trending --limit 10 --with-security
+pip install -e .
 
-# Inspect any Solana token mint, pool address, or ticker
-python -m truth_guard.cli inspect JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --commit
+# 1. Instant deterministic showcase (no API key needed)
+truth-guard demo
 
-# Verify Ed25519 + SHA-256 proof and export a portable JSON Proof Bundle
-python -m truth_guard.cli verify <sha256_prefix>
-python -m truth_guard.cli export <sha256_prefix> --out proof_bundle.json
+# 2. Live Solana token/pool deep audit (CoinGecko Onchain + Solana RPC + RugCheck)
+truth-guard inspect JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --limit 2
 
-# Resolve due forecasts against CoinGecko OHLCV candles
-python -m truth_guard.cli resolve
+# 3. Historical OHLCV backtest + Cross-DEX best-execution ranking
+truth-guard backtest JUP
+truth-guard compare JUP
 
-# Launch local dashboard (http://127.0.0.1:8787)
-python -m truth_guard.cli serve --port 8787
+# 4. Commit signed forecasts, build Merkle root, export & verify offline receipt
+truth-guard scan --with-security --commit --limit 5
+truth-guard merkle
+truth-guard stats
 
-# Run MCP stdio server for AI agents (Claude Code, Cursor, Antigravity)
-python -m truth_guard.mcp_server
+# 5. Launch XSS-hardened web dashboard (http://127.0.0.1:8787)
+truth-guard serve
 
-# Run automated test suite
-python -m pytest -q
+# 6. Launch MCP stdio server for Claude / Cursor / Antigravity
+truth-guard-mcp
 ```
 
-## Attribution & Rights
-Built by Maksim Valentinovich Galatin / **CODE Eternal LLC** (`contact@codeofdigitaleternity.com`). Market and OHLCV data powered by **CoinGecko API**.
+## Attribution
+
+Market pool telemetry, token metadata, and historical OHLCV candles are powered by **Data by CoinGecko API** (CoinGecko Analyst / Onchain API with automatic GeckoTerminal public fallback).

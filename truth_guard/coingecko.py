@@ -5,9 +5,12 @@ from __future__ import annotations
 import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
+
+from .cache import TTLCache
 
 PRO_ONCHAIN_BASE = "https://pro-api.coingecko.com/api/v3/onchain"
 PUBLIC_ONCHAIN_BASE = "https://api.geckoterminal.com/api/v2"
@@ -133,14 +136,23 @@ class CoinGeckoSolanaClient:
         network: str = "solana",
         timeout: float = 12.0,
         min_interval_sec: float = 0.25,
+        cache_ttl_s: float = 60.0,
+        use_cache: bool = True,
+        cache_path: Path | None = None,
     ) -> None:
         self.api_key = (api_key if api_key is not None else os.environ.get("COINGECKO_API_KEY", "")).strip()
         self.network = network
         self.timeout = timeout
         self.min_interval_sec = min_interval_sec
+        self.use_cache = use_cache
+        disk_p = cache_path if cache_path is not None else (Path(os.environ.get("TRUTH_GUARD_CACHE", "data/.cg_cache.json")) if use_cache else None)
+        self.cache = TTLCache(max_items=256, default_ttl_s=cache_ttl_s, disk_path=disk_p)
         self._last_req_ts = 0.0
         self.base_url = PRO_ONCHAIN_BASE if self.api_key else PUBLIC_ONCHAIN_BASE
         self.source_label = "coingecko_pro_onchain" if self.api_key else "geckoterminal_public_onchain"
+
+    def cache_stats(self) -> dict[str, int]:
+        return self.cache.stats()
 
     def _headers(self) -> dict[str, str]:
         hdrs = {
@@ -152,6 +164,12 @@ class CoinGeckoSolanaClient:
         return hdrs
 
     def _get_json(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        cache_key = f"{path}|{sorted((params or {}).items())}"
+        if self.use_cache:
+            cached = self.cache.get(cache_key)
+            if cached is not None:
+                return cached
+
         now = time.monotonic()
         wait = self.min_interval_sec - (now - self._last_req_ts)
         if wait > 0:
@@ -159,20 +177,24 @@ class CoinGeckoSolanaClient:
 
         url = f"{self.base_url}/{path.lstrip('/')}"
         last_err: Exception | None = None
-        for attempt in range(3):
+        for attempt in range(4):
             try:
                 with httpx.Client(timeout=self.timeout) as client:
                     resp = client.get(url, params=params, headers=self._headers())
                 self._last_req_ts = time.monotonic()
-                if resp.status_code == 429 and attempt < 2:
-                    time.sleep(1.5 * (attempt + 1))
+                if resp.status_code == 429 and attempt < 3:
+                    retry_after = _to_float(resp.headers.get("Retry-After"), 2.0 * (attempt + 1))
+                    time.sleep(min(10.0, max(1.0, retry_after)))
                     continue
                 resp.raise_for_status()
-                return resp.json()
+                body = resp.json()
+                if self.use_cache:
+                    self.cache.set(cache_key, body)
+                return body
             except Exception as exc:
                 last_err = exc
-                if attempt < 2:
-                    time.sleep(0.5 * (attempt + 1))
+                if attempt < 3:
+                    time.sleep(1.0 * (attempt + 1))
         assert last_err is not None
         raise last_err
 

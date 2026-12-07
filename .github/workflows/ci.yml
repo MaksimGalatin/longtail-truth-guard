@@ -1,0 +1,26 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package and pytest
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pytest
+      - name: Run full pytest suite
+        run: pytest -v
+      - name: Run deterministic DEMO_REPLAY & offline CLI smoke test
+        run: |
+          python -m truth_guard.cli --db /tmp/tg.db demo --format markdown
+          python -m truth_guard.cli --db /tmp/tg.db merkle

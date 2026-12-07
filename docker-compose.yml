@@ -1,0 +1,11 @@
+services:
+  dashboard:
+    build: .
+    ports:
+      - "8787:8787"
+    environment:
+      - COINGECKO_API_KEY=${COINGECKO_API_KEY:-}
+      - SOLANA_MAINNET_RPC_URL=${SOLANA_MAINNET_RPC_URL:-https://api.mainnet-beta.solana.com}
+      - TRUTH_GUARD_DB=/data/truth_guard.db
+    volumes:
+      - ./data:/data

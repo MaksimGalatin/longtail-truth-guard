@@ -243,6 +243,10 @@ def test_service_inspect_target_and_mcp_server(tmp_path: Path, monkeypatch) -> N
         "lttg_inspect_token",
         "lttg_resolve_forecasts",
         "lttg_verify_proof",
+        "lttg_backtest_token",
+        "lttg_compare_dex_pools",
+        "lttg_merkle_anchor",
+        "lttg_watchlist",
     }
 
     ver_res = handle_rpc(

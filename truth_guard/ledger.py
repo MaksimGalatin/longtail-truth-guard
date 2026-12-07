@@ -23,13 +23,9 @@ from solders.transaction import VersionedTransaction
 
 from .analyzer import TruthReport
 from .coingecko import CoinGeckoSolanaClient
+from .proofs import build_merkle_tree, canonical_json, sha256_hex
 
 MEMO_PROGRAM_ID = Pubkey.from_string("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr")
-
-
-def canonical_json(obj: dict[str, Any]) -> str:
-    """Детерминированная JSON-строка для однозначного SHA-256 и подписи."""
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def load_or_create_keypair(key_path: Path) -> Keypair:
@@ -104,6 +100,36 @@ class ForecastRecord:
     actual_close_usd: float | None = None
     actual_return_pct: float | None = None
     outcome: str | None = None
+    confidence_prob: float = 0.5
+    prev_record_sha256: str = ""
+    post_mortem: str | None = None
+
+
+def verify_solana_memo_tx(tx_sig: str, expected_substring: str, rpc_url: str | None = None) -> dict[str, Any]:
+    """Проверяет через Solana RPC getTransaction, что Memo-якорь действительно попал в блокчейн."""
+    rpc = (rpc_url or os.environ.get("SOLANA_RPC_URL", "https://api.devnet.solana.com")).strip()
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(
+                rpc,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "getTransaction",
+                    "params": [tx_sig, {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}],
+                },
+            )
+            if resp.status_code != 200:
+                return {"verified": False, "error": f"RPC HTTP {resp.status_code}"}
+            res = (resp.json() or {}).get("result")
+            if not res:
+                return {"verified": False, "error": "Transaction not found or unconfirmed"}
+            raw_txt = json.dumps(res, ensure_ascii=False)
+            logs = (res.get("meta") or {}).get("logMessages") or []
+            matched = expected_substring in raw_txt or any(expected_substring in str(l) for l in logs)
+            return {"verified": matched, "slot": res.get("slot"), "tx_sig": tx_sig}
+    except Exception as exc:
+        return {"verified": False, "error": str(exc)}
 
 
 class TruthLedger:
@@ -127,12 +153,15 @@ class TruthLedger:
                 conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS forecasts (
+                    seq_id INTEGER,
                     forecast_sha256 TEXT PRIMARY KEY,
                     pool_address TEXT NOT NULL,
                     pool_name TEXT NOT NULL,
                     verdict TEXT NOT NULL,
                     expected_direction TEXT NOT NULL,
                     truth_score INTEGER NOT NULL,
+                    confidence_prob REAL NOT NULL DEFAULT 0.5,
+                    prev_record_sha256 TEXT NOT NULL DEFAULT '',
                     entry_price_usd REAL NOT NULL,
                     horizon_minutes INTEGER NOT NULL,
                     issued_at_utc TEXT NOT NULL,
@@ -145,10 +174,33 @@ class TruthLedger:
                     actual_close_usd REAL,
                     actual_return_pct REAL,
                     outcome TEXT,
+                    post_mortem TEXT,
                     resolved_at_utc TEXT
                 )
                 """
             )
+                conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS merkle_batches (
+                    batch_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    merkle_root TEXT NOT NULL,
+                    leaves_count INTEGER NOT NULL,
+                    leaves_json TEXT NOT NULL,
+                    solana_tx TEXT,
+                    created_at_utc TEXT NOT NULL
+                )
+                """
+            )
+                # Миграция старых БД v0.1 без потери данных
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(forecasts)").fetchall()}
+                for cname, cdef in (
+                    ("seq_id", "INTEGER"),
+                    ("confidence_prob", "REAL NOT NULL DEFAULT 0.5"),
+                    ("prev_record_sha256", "TEXT NOT NULL DEFAULT ''"),
+                    ("post_mortem", "TEXT"),
+                ):
+                    if cname not in cols:
+                        conn.execute(f"ALTER TABLE forecasts ADD COLUMN {cname} {cdef}")
 
     def commit_forecast(
         self,
@@ -176,33 +228,45 @@ class TruthLedger:
             "deadline_utc": deadline.isoformat(),
             "data_attribution": "Data by CoinGecko API",
         }
-        canon = canonical_json(payload)
-        digest = hashlib.sha256(canon.encode("utf-8")).hexdigest()
-        sig = str(self.keypair.sign_message(canon.encode("utf-8")))
-
-        solana_tx: str | None = None
-        if anchor_solana:
-            url = rpc_url or os.environ.get("SOLANA_RPC_URL", "https://api.devnet.solana.com")
-            memo = f"LTTG:v1:{digest}:{int(deadline.timestamp())}"
-            solana_tx = send_solana_memo(self.keypair, memo, url)
-
         with self._connect() as conn:
             with conn:
+                last_row = conn.execute(
+                    "SELECT seq_id, forecast_sha256 FROM forecasts ORDER BY COALESCE(seq_id, rowid) DESC LIMIT 1"
+                ).fetchone()
+                next_seq = (int(last_row["seq_id"] or 0) + 1) if last_row else 1
+                prev_sha = str(last_row["forecast_sha256"]) if last_row else ("0" * 64)
+
+                # Включаем prev_record_sha256 в подписываемый канонический JSON (tamper-evident цепочка!)
+                payload["prev_record_sha256"] = prev_sha
+                payload["confidence_prob"] = report.confidence_prob
+                canon = canonical_json(payload)
+                digest = hashlib.sha256(canon.encode("utf-8")).hexdigest()
+                sig = str(self.keypair.sign_message(canon.encode("utf-8")))
+
+                solana_tx: str | None = None
+                if anchor_solana:
+                    url = rpc_url or os.environ.get("SOLANA_RPC_URL", "https://api.devnet.solana.com")
+                    memo = f"LTTG:v1:{digest}:{int(deadline.timestamp())}"
+                    solana_tx = send_solana_memo(self.keypair, memo, url)
+
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO forecasts (
-                    forecast_sha256, pool_address, pool_name, verdict, expected_direction,
-                    truth_score, entry_price_usd, horizon_minutes, issued_at_utc, deadline_utc,
-                    canonical_json, signer_pubkey, signature_b58, solana_tx, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
+                    seq_id, forecast_sha256, pool_address, pool_name, verdict, expected_direction,
+                    truth_score, confidence_prob, prev_record_sha256, entry_price_usd, horizon_minutes,
+                    issued_at_utc, deadline_utc, canonical_json, signer_pubkey, signature_b58, solana_tx, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
                 """,
                 (
+                    next_seq,
                     digest,
                     report.pool_address,
                     report.pool_name,
                     report.verdict,
                     report.expected_direction,
                     report.truth_score,
+                    float(report.confidence_prob),
+                    prev_sha,
                     report.price_usd,
                     report.horizon_minutes,
                     payload["issued_at_utc"],
@@ -227,6 +291,8 @@ class TruthLedger:
             signature_b58=sig,
             solana_tx=solana_tx,
             status="PENDING",
+            confidence_prob=float(report.confidence_prob),
+            prev_record_sha256=prev_sha,
         )
 
     def resolve_due_forecasts(
@@ -269,14 +335,25 @@ class TruthLedger:
                     else:
                         outcome = "HIT" if abs(ret_pct) <= 8.0 else "MISS"
 
+                    post_mortem = None
+                    if outcome == "MISS":
+                        if exp_dir == "UP" and ret_pct <= -15.0:
+                            post_mortem = f"Post-mortem: резкий слив импульса ({ret_pct:+.2f}%) несмотря на входные метрики"
+                        elif exp_dir == "UP":
+                            post_mortem = f"Post-mortem: цель +1% не достигнута за горизонт ({ret_pct:+.2f}%)"
+                        elif exp_dir == "DOWN_OR_AVOID":
+                            post_mortem = f"Post-mortem: рисковый/шумовой пул кратковременно вырос ({ret_pct:+.2f}%) — сквиз против риска"
+                        else:
+                            post_mortem = f"Post-mortem: выход из нейтрального коридора ({ret_pct:+.2f}%)"
+
                     conn.execute(
                         """
                         UPDATE forecasts
                            SET status = 'RESOLVED', actual_close_usd = ?, actual_return_pct = ?,
-                               outcome = ?, resolved_at_utc = ?
+                               outcome = ?, post_mortem = ?, resolved_at_utc = ?
                          WHERE forecast_sha256 = ?
                         """,
-                        (close_px, round(ret_pct, 3), outcome, now.isoformat(), r["forecast_sha256"]),
+                        (close_px, round(ret_pct, 3), outcome, post_mortem, now.isoformat(), r["forecast_sha256"]),
                     )
                     resolved.append(
                         ForecastRecord(
@@ -296,14 +373,79 @@ class TruthLedger:
                             actual_close_usd=close_px,
                             actual_return_pct=round(ret_pct, 3),
                             outcome=outcome,
+                            confidence_prob=float(r["confidence_prob"] or 0.5),
+                            prev_record_sha256=str(r["prev_record_sha256"] or ""),
+                            post_mortem=post_mortem,
                         )
                     )
         return resolved
 
+    def verify_chain_integrity(self) -> dict[str, Any]:
+        """Проверяет целостность хеш-цепочки prev_record_sha256 и SHA-256 всех записей журнала."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT seq_id, forecast_sha256, canonical_json, prev_record_sha256 FROM forecasts ORDER BY COALESCE(seq_id, rowid) ASC"
+            ).fetchall()
+        expected_prev = "0" * 64
+        broken: list[dict[str, str]] = []
+        for idx, r in enumerate(rows):
+            sha = str(r["forecast_sha256"])
+            actual_sha = sha256_hex(str(r["canonical_json"]))
+            if actual_sha != sha:
+                broken.append({"index": str(idx), "sha256": sha, "reason": "canonical_json_tampered"})
+            prev = str(r["prev_record_sha256"] or "")
+            if prev and prev != expected_prev and idx > 0:
+                broken.append({"index": str(idx), "sha256": sha, "reason": "prev_link_mismatch"})
+            expected_prev = sha
+        return {"intact": len(broken) == 0, "checked_records": len(rows), "broken": broken}
+
+    def commit_merkle_batch(self, *, anchor_solana: bool = False, rpc_url: str | None = None) -> dict[str, Any]:
+        """Формирует корень Меркла по всем прогнозам и опционально якорит в одной транзакции Solana Memo."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT forecast_sha256 FROM forecasts ORDER BY COALESCE(seq_id, rowid) ASC").fetchall()
+            leaves = [str(r["forecast_sha256"]) for r in rows]
+            root, proofs = build_merkle_tree(leaves)
+            solana_tx: str | None = None
+            if anchor_solana and leaves:
+                url = rpc_url or os.environ.get("SOLANA_RPC_URL", "https://api.devnet.solana.com")
+                solana_tx = send_solana_memo(self.keypair, f"LTTG:MERKLE:{root}:{len(leaves)}", url)
+            now_s = datetime.now(timezone.utc).isoformat()
+            with conn:
+                cur = conn.execute(
+                    "INSERT INTO merkle_batches (merkle_root, leaves_count, leaves_json, solana_tx, created_at_utc) VALUES (?, ?, ?, ?, ?)",
+                    (root, len(leaves), json.dumps(leaves), solana_tx, now_s),
+                )
+                batch_id = cur.lastrowid
+        return {
+            "batch_id": batch_id,
+            "merkle_root": root,
+            "leaves_count": len(leaves),
+            "proofs": proofs,
+            "solana_tx": solana_tx,
+            "created_at_utc": now_s,
+        }
+
+    def get_merkle_proof(self, forecast_sha256: str) -> dict[str, Any] | None:
+        """Возвращает последний батч Меркла, включающий указанный прогноз."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM merkle_batches ORDER BY batch_id DESC LIMIT 1").fetchone()
+        if not row:
+            return None
+        leaves = json.loads(row["leaves_json"] or "[]")
+        if forecast_sha256 not in leaves:
+            return None
+        root, proofs = build_merkle_tree(leaves)
+        return {
+            "batch_id": row["batch_id"],
+            "merkle_root": root,
+            "merkle_proof": proofs.get(forecast_sha256, []),
+            "solana_tx": row["solana_tx"],
+        }
+
     def list_forecasts(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM forecasts ORDER BY issued_at_utc DESC LIMIT ?", (limit,)
+                "SELECT * FROM forecasts ORDER BY COALESCE(seq_id, rowid) DESC LIMIT ?", (limit,)
             ).fetchall()
             return [dict(r) for r in rows]
 
@@ -311,9 +453,21 @@ class TruthLedger:
         with self._connect() as conn:
             total = conn.execute("SELECT COUNT(*) FROM forecasts").fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM forecasts WHERE status = 'PENDING'").fetchone()[0]
-            hits = conn.execute("SELECT COUNT(*) FROM forecasts WHERE status = 'RESOLVED' AND outcome = 'HIT'").fetchone()[0]
-            misses = conn.execute("SELECT COUNT(*) FROM forecasts WHERE status = 'RESOLVED' AND outcome = 'MISS'").fetchone()[0]
+            resolved_rows = conn.execute(
+                "SELECT outcome, confidence_prob FROM forecasts WHERE status = 'RESOLVED'"
+            ).fetchall()
+            hits = sum(1 for r in resolved_rows if r["outcome"] == "HIT")
+            misses = sum(1 for r in resolved_rows if r["outcome"] == "MISS")
             resolved = hits + misses
+            brier: float | None = None
+            if resolved:
+                sq_sum = 0.0
+                for r in resolved_rows:
+                    p = float(r["confidence_prob"] if r["confidence_prob"] is not None else 0.5)
+                    y = 1.0 if r["outcome"] == "HIT" else 0.0
+                    sq_sum += (p - y) ** 2
+                brier = round(sq_sum / resolved, 4)
+            chain = self.verify_chain_integrity()
             return {
                 "total": total,
                 "pending": pending,
@@ -321,5 +475,7 @@ class TruthLedger:
                 "hits": hits,
                 "misses": misses,
                 "accuracy_pct": round((hits / resolved) * 100.0, 2) if resolved else None,
+                "brier_score": brier,
+                "chain_intact": chain["intact"],
                 "signer_pubkey": str(self.keypair.pubkey()),
             }

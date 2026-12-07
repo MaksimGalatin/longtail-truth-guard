@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Локальный веб-дашборд LongTail Truth Guard (только стандартный http.server, без XSS)."""
+"""Локальный веб-дашборд LongTail Truth Guard (только стандартный http.server, SVG OHLCV, без XSS)."""
 from __future__ import annotations
 
 import json
@@ -7,8 +7,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from .coingecko import CoinGeckoSolanaClient
+from .demo import run_demo_showcase
 from .ledger import TruthLedger
-from .service import export_proof_bundle, inspect_target, scan_pools, verify_forecast_proof
+from .service import (
+    backtest_target,
+    compare_dex_target,
+    export_proof_bundle,
+    export_reports_csv,
+    inspect_target,
+    run_watchlist_check,
+    scan_pools,
+    verify_forecast_proof,
+)
+from .watchlist import WatchlistStore
 
 HTML_PAGE = """<!doctype html>
 <html lang="en">
@@ -19,84 +30,134 @@ HTML_PAGE = """<!doctype html>
   <style>
     :root { color-scheme: dark; --bg:#080c14; --card:#101827; --bd:#22304a; --cyan:#22d3ee; --ok:#34d399; --warn:#fbbf24; --bad:#fb7185; }
     body { margin:0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: #e5e7eb; }
-    .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 18px 60px; }
+    .wrap { max-width: 1220px; margin: 0 auto; padding: 24px 18px 60px; }
     h1 { margin:0 0 8px; font-size: 28px; }
-    .sub { color:#94a3b8; margin-bottom:20px; font-size:14px; }
-    .row { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:14px; align-items:center; }
-    input[type=text] { flex:1; min-width:260px; background:#0d1422; color:#e5e7eb; border:1px solid var(--bd); border-radius:10px; padding:10px 14px; font-size:14px; }
+    .sub { color:#94a3b8; margin-bottom:18px; font-size:14px; }
+    .row { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; align-items:center; }
+    input[type=text], select { background:#0d1422; color:#e5e7eb; border:1px solid var(--bd); border-radius:10px; padding:9px 12px; font-size:13px; }
+    input[type=text] { flex:1; min-width:240px; }
     label.chk { display:inline-flex; gap:6px; align-items:center; font-size:13px; color:#cbd5e1; cursor:pointer; }
-    button { background: var(--cyan); color:#041019; border:none; border-radius:10px; padding:10px 16px; font-weight:700; cursor:pointer; }
+    button { background: var(--cyan); color:#041019; border:none; border-radius:10px; padding:9px 14px; font-weight:700; cursor:pointer; font-size:13px; }
     button.sec { background:#1e293b; color:#e5e7eb; border:1px solid var(--bd); }
-    button.mini { padding:4px 9px; font-size:12px; border-radius:8px; }
-    .cards { display:grid; grid-template-columns: repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin-bottom:20px; }
-    .card { background: var(--card); border:1px solid var(--bd); border-radius:14px; padding:14px; }
+    button.mini { padding:4px 9px; font-size:11px; border-radius:8px; }
+    .cards { display:grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin-bottom:18px; }
+    .card { background: var(--card); border:1px solid var(--bd); border-radius:12px; padding:12px; }
     .k { font-size:12px; color:#94a3b8; }
-    .v { font-size:22px; font-weight:700; margin-top:4px; font-family: monospace; }
-    table { width:100%; border-collapse:collapse; background: var(--card); border:1px solid var(--bd); border-radius:14px; overflow:hidden; font-size:13px; margin-bottom:24px; }
-    th, td { padding:10px 12px; border-bottom:1px solid #1c2639; text-align:left; vertical-align:top; }
+    .v { font-size:20px; font-weight:700; margin-top:4px; font-family: monospace; }
+    .panel { background: var(--card); border:1px solid var(--bd); border-radius:12px; padding:14px; margin-bottom:18px; }
+    table { width:100%; border-collapse:collapse; background: var(--card); border:1px solid var(--bd); border-radius:12px; overflow:hidden; font-size:13px; margin-bottom:20px; }
+    th, td { padding:9px 11px; border-bottom:1px solid #1c2639; text-align:left; vertical-align:top; }
     th { color:#94a3b8; font-weight:600; background:#0d1422; }
     .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; font-family:monospace; }
     .ok { background:rgba(52,211,153,.15); color:var(--ok); }
     .warn { background:rgba(251,191,36,.15); color:var(--warn); }
     .bad { background:rgba(251,113,133,.15); color:var(--bad); }
-    h2 { font-size:18px; margin: 18px 0 10px; }
+    h2 { font-size:17px; margin: 16px 0 8px; }
     footer { margin-top:24px; color:#94a3b8; font-size:12px; }
+    pre.box { background:#090e18; border:1px solid #1e293b; padding:10px; border-radius:8px; overflow:auto; max-height:220px; font-size:12px; margin:8px 0 0; }
   </style>
 </head>
 <body>
 <div class="wrap">
   <h1>LongTail Truth Guard</h1>
-  <div class="sub">Solana Long-Tail Pool Quality, Clone, Wash-Trading &amp; Mint Security Detector + Pre-Move Ed25519 Ledger · <strong>Data by CoinGecko API</strong></div>
+  <div class="sub">Solana Long-Tail Pool Quality, Clone/Homoglyph, Wash-Trading, Holder Concentration &amp; Ed25519/Merkle Ledger · <strong>Data by CoinGecko API</strong></div>
   <div class="row">
-    <button id="btn-trend">Scan Trending Pools</button>
-    <button id="btn-new" class="sec">Scan New Pools</button>
-    <button id="btn-commit" class="sec">Scan &amp; Sign Forecasts</button>
-    <button id="btn-resolve" class="sec">Resolve Due Forecasts</button>
-    <label class="chk"><input id="chk-sec" type="checkbox" checked /> Check Mint/Freeze &amp; RugCheck</label>
+    <button id="btn-trend">Scan Trending</button>
+    <button id="btn-new" class="sec">Scan New</button>
+    <button id="btn-commit" class="sec">Scan &amp; Sign</button>
+    <button id="btn-resolve" class="sec">Resolve Due</button>
+    <button id="btn-merkle" class="sec">Merkle Batch</button>
+    <button id="btn-demo" class="sec">Demo Showcase</button>
+    <button id="btn-csv" class="sec">Export CSV</button>
+    <select id="sel-profile" aria-label="Risk profile">
+      <option value="BALANCED" selected>Profile: BALANCED</option>
+      <option value="CONSERVATIVE">Profile: CONSERVATIVE</option>
+      <option value="DEGEN_GUARD">Profile: DEGEN_GUARD</option>
+    </select>
+    <label class="chk"><input id="chk-sec" type="checkbox" checked /> On-chain RPC &amp; RugCheck</label>
   </div>
   <div class="row">
-    <input id="inspect-q" type="text" placeholder="Inspect mint address, pool address, or ticker (e.g. JUP, BONK, So111...)" />
-    <button id="btn-inspect" class="sec">Inspect Target</button>
-    <span id="status" class="k"></span>
+    <input id="inspect-q" type="text" placeholder="Inspect mint, pool, or ticker (e.g. JUP, BONK, JUPyiw...)" />
+    <button id="btn-inspect">Inspect Target</button>
+    <button id="btn-backtest" class="sec">OHLCV Backtest &amp; Chart</button>
+    <button id="btn-compare" class="sec">Compare DEXs</button>
+    <button id="btn-watch-add" class="sec">+ Watchlist</button>
+    <button id="btn-watch-check" class="sec">Check Watchlist</button>
   </div>
+  <div class="row"><span id="status" class="k">Ready · Select a scan or Demo Showcase.</span></div>
   <div class="cards" id="stats"></div>
+  <div class="panel" id="chart-panel" style="display:none">
+    <h2 style="margin-top:0">OHLCV Chart &amp; Quant Backtest</h2>
+    <div id="chart-meta" class="k" style="margin-bottom:8px"></div>
+    <div id="chart-svg"></div>
+  </div>
+  <div class="panel" id="deep-panel" style="display:none">
+    <h2 style="margin-top:0">Deep-Dive Audit / Cross-DEX Details</h2>
+    <div id="deep-body" class="k"></div>
+  </div>
   <h2>Live Scan &amp; On-Chain Audit</h2>
   <table>
-    <thead><tr><th>Pool</th><th>Truth Score</th><th>Verdict</th><th>Liquidity</th><th>Traders 1h</th><th>Security &amp; Warnings</th></tr></thead>
-    <tbody id="rows"><tr><td colspan="6" class="k">Click “Scan Trending Pools” or enter a Solana mint/ticker to inspect live pools.</td></tr></tbody>
+    <thead><tr><th>Pool</th><th>Truth Score</th><th>Verdict</th><th>Liquidity &amp; Slippage</th><th>Traders 1h</th><th>Security, Holders &amp; Warnings</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="6" class="k">Click “Scan Trending” or “Demo Showcase” to inspect Solana pools.</td></tr></tbody>
   </table>
-  <h2>Signed Pre-Move Forecasts (Ed25519 Ledger)</h2>
+  <h2>Signed Pre-Move Forecasts (Hash-Chained Ed25519 Ledger)</h2>
   <table>
     <thead><tr><th>Pool</th><th>Verdict</th><th>Issued (UTC)</th><th>Status</th><th>Proof</th></tr></thead>
     <tbody id="forecasts"><tr><td colspan="5" class="k">No forecasts committed yet.</td></tr></tbody>
   </table>
-  <footer>Data by CoinGecko API · On-chain authorities via Solana RPC &amp; RugCheck · Pre-move forecast proofs signed with Ed25519 and optionally anchored via Solana Memo.</footer>
+  <footer>Data by CoinGecko API · Solana RPC (mint/freeze/Top-10/Metaplex) &amp; RugCheck · Hash-Chained Ed25519 + Merkle Tree proofs.</footer>
 </div>
 <script>
+let LAST_REPORTS = [];
 function esc(v) {
   return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 function secSummary(x) {
-  if (!x.security_checked) return '';
-  const m = x.mint_authority_disabled ? '<span class="pill ok">Mint Off</span>' : '<span class="pill bad">Mint ACTIVE</span>';
-  const f = x.freeze_authority_disabled ? '<span class="pill ok">Freeze Off</span>' : '<span class="pill bad">Freeze ACTIVE</span>';
-  const rc = x.rugcheck_score != null ? ` <span class="k">RugCheck=${esc(x.rugcheck_score)}</span>` : '';
-  return `<div style="margin-bottom:4px">${m} ${f}${rc}</div>`;
+  let parts = [];
+  if (x.security_checked) {
+    parts.push(x.mint_authority_disabled ? '<span class="pill ok">Mint Off</span>' : '<span class="pill bad">Mint ACTIVE</span>');
+    parts.push(x.freeze_authority_disabled ? '<span class="pill ok">Freeze Off</span>' : '<span class="pill bad">Freeze ACTIVE</span>');
+    if (x.is_metadata_mutable === false) parts.push('<span class="pill ok">Immutable</span>');
+    if (x.top10_holders_pct != null) parts.push(`<span class="k">Top10=${esc(x.top10_holders_pct)}%</span>`);
+    if (x.lp_locked_pct != null) parts.push(`<span class="k">LP=${esc(x.lp_locked_pct)}%</span>`);
+  }
+  return parts.length ? `<div style="margin-bottom:4px">${parts.join(' ')}</div>` : '';
+}
+function renderChart(candles, metaText) {
+  const panel = document.getElementById('chart-panel');
+  if (!candles || candles.length < 2) { panel.style.display = 'none'; return; }
+  panel.style.display = 'block';
+  document.getElementById('chart-meta').textContent = metaText;
+  const w = 820, h = 160, pad = 12;
+  const closes = candles.map(c => Number(c.close) || 0);
+  const lo = Math.min(...closes), hi = Math.max(...closes);
+  const span = (hi - lo) || 1e-9;
+  const pts = closes.map((p, i) => {
+    const x = pad + (i / (closes.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((p - lo) / span) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  document.getElementById('chart-svg').innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="160" style="background:#090e18;border-radius:8px;border:1px solid #1e293b">
+    <polyline fill="none" stroke="#22d3ee" stroke-width="2.2" points="${pts}" />
+    <text x="12" y="18" fill="#94a3b8" font-size="11">High $${esc(hi.toPrecision(5))} · Low $${esc(lo.toPrecision(5))} · Candles=${esc(candles.length)}</text>
+  </svg>`;
 }
 function renderReports(reports) {
+  LAST_REPORTS = reports || [];
   const tbody = document.getElementById('rows');
-  if (!reports || !reports.length) {
+  if (!LAST_REPORTS.length) {
     tbody.innerHTML = '<tr><td colspan="6" class="k">No matching Solana pools found.</td></tr>';
     return;
   }
-  tbody.innerHTML = reports.map(x => {
+  tbody.innerHTML = LAST_REPORTS.map((x, idx) => {
     const cls = x.truth_score >= 70 ? 'ok' : (x.truth_score >= 45 ? 'warn' : 'bad');
     const warns = (x.warnings || []).map(esc).join('; ') || 'Clean';
+    const slip = (x.slippage_bps && x.slippage_bps['1000'] != null) ? `${(x.slippage_bps['1000']/100).toFixed(2)}% @ $1k` : '';
     return `<tr>
-      <td><strong>${esc(x.pool_name)}</strong><div class="k">${esc(x.dex)} · ${esc((x.pool_address || '').slice(0,10))}…</div></td>
-      <td><span class="pill ${cls}">${esc(x.truth_score)}/100</span></td>
+      <td><strong>${esc(x.pool_name)}</strong><div class="k">${esc(x.dex)} · <button class="sec mini" data-idx="${idx}">Deep Dive</button></div></td>
+      <td><span class="pill ${cls}">${esc(x.truth_score)}/100</span><div class="k">${esc(x.risk_profile || 'BALANCED')}</div></td>
       <td><code>${esc(x.verdict)}</code></td>
-      <td>$${Math.round(Number(x.reserve_in_usd) || 0).toLocaleString()}</td>
+      <td>$${Math.round(Number(x.reserve_in_usd) || 0).toLocaleString()}<div class="k">${esc(slip)}</div></td>
       <td>${esc(x.unique_traders_h1)} (${esc(x.tx_per_trader_h1)} tx/u)</td>
       <td>${secSummary(x)}${warns}</td>
     </tr>`;
@@ -106,9 +167,10 @@ async function loadStats() {
   const r = await fetch('/api/stats'); const d = await r.json();
   document.getElementById('stats').innerHTML = `
     <div class="card"><div class="k">Signed Forecasts</div><div class="v">${esc(d.total)}</div></div>
-    <div class="card"><div class="k">Pending Horizon</div><div class="v">${esc(d.pending)}</div></div>
-    <div class="card"><div class="k">Resolved</div><div class="v">${esc(d.resolved)}</div></div>
-    <div class="card"><div class="k">Accuracy</div><div class="v">${d.accuracy_pct ?? '—'}%</div></div>`;
+    <div class="card"><div class="k">Pending / Resolved</div><div class="v">${esc(d.pending)} / ${esc(d.resolved)}</div></div>
+    <div class="card"><div class="k">Accuracy</div><div class="v">${d.accuracy_pct ?? '—'}%</div></div>
+    <div class="card"><div class="k">Brier Score</div><div class="v">${d.brier_score ?? '—'}</div></div>
+    <div class="card"><div class="k">Hash Chain</div><div class="v">${d.chain_intact ? 'INTACT' : 'BROKEN'}</div></div>`;
   const rf = await fetch('/api/forecasts'); const df = await rf.json();
   const fb = document.getElementById('forecasts');
   const rows = df.forecasts || [];
@@ -123,44 +185,86 @@ async function loadStats() {
       <td><strong>${esc(f.pool_name)}</strong><div class="k">${esc(sha.slice(0,12))}…</div></td>
       <td><code>${esc(f.verdict)}</code> (${esc(f.truth_score)})</td>
       <td class="k">${esc(String(f.issued_at_utc || '').slice(0,19).replace('T',' '))}</td>
-      <td>${esc(st)}</td>
+      <td>${esc(st)}${f.post_mortem ? `<div class="k">${esc(f.post_mortem)}</div>` : ''}</td>
       <td><button class="sec mini" data-verify="${esc(sha)}">Verify Ed25519</button></td>
     </tr>`;
   }).join('');
 }
+function prof() { return encodeURIComponent(document.getElementById('sel-profile').value); }
 async function runScan(mode, commit) {
   const sec = document.getElementById('chk-sec').checked ? '1' : '0';
   document.getElementById('status').textContent = 'Fetching CoinGecko Solana data...';
-  const r = await fetch('/api/scan?mode=' + encodeURIComponent(mode) + '&commit=' + (commit ? '1' : '0') + '&sec=' + sec);
+  const r = await fetch(`/api/scan?mode=${encodeURIComponent(mode)}&commit=${commit?'1':'0'}&sec=${sec}&profile=${prof()}`);
   const d = await r.json();
-  document.getElementById('status').textContent = 'Source: ' + (d.source || '') + (d.committed_count ? ' · signed ' + d.committed_count : '');
+  const lift = d.noise_lift ? ` · Filtered ${d.noise_lift.filtered_noise_count}/${d.noise_lift.raw_count} noise pools (+${d.noise_lift.quality_lift_points} score lift)` : '';
+  document.getElementById('status').textContent = 'Source: ' + (d.source || '') + lift + (d.committed_count ? ' · signed ' + d.committed_count : '');
   renderReports(d.reports || []);
   loadStats();
 }
 async function runInspect() {
-  const q = document.getElementById('inspect-q').value.trim();
-  if (!q) return;
+  const q = document.getElementById('inspect-q').value.trim(); if (!q) return;
   const sec = document.getElementById('chk-sec').checked ? '1' : '0';
   document.getElementById('status').textContent = 'Inspecting ' + q + '...';
-  const r = await fetch('/api/inspect?query=' + encodeURIComponent(q) + '&sec=' + sec);
+  const r = await fetch(`/api/inspect?query=${encodeURIComponent(q)}&sec=${sec}&profile=${prof()}`);
   const d = await r.json();
   document.getElementById('status').textContent = d.error ? ('Error: ' + d.error) : ('Inspected ' + (d.count || 0) + ' pool(s)');
   renderReports(d.reports || []);
 }
-async function resolveNow() {
-  document.getElementById('status').textContent = 'Resolving due forecasts via CoinGecko OHLCV...';
-  const r = await fetch('/api/resolve'); const d = await r.json();
-  document.getElementById('status').textContent = 'Resolved: ' + d.resolved_count;
-  loadStats();
-}
 document.getElementById('btn-trend').addEventListener('click', () => runScan('trending', false));
 document.getElementById('btn-new').addEventListener('click', () => runScan('new', false));
 document.getElementById('btn-commit').addEventListener('click', () => runScan('trending', true));
-document.getElementById('btn-resolve').addEventListener('click', resolveNow);
 document.getElementById('btn-inspect').addEventListener('click', runInspect);
+document.getElementById('btn-resolve').addEventListener('click', async () => {
+  const r = await fetch('/api/resolve'); const d = await r.json();
+  document.getElementById('status').textContent = 'Resolved: ' + d.resolved_count;
+  loadStats();
+});
+document.getElementById('btn-merkle').addEventListener('click', async () => {
+  const r = await fetch('/api/merkle'); const d = await r.json();
+  document.getElementById('status').textContent = `Merkle Batch #${d.batch_id}: root=${String(d.merkle_root||'').slice(0,16)}… (${d.leaves_count} leaves)`;
+});
+document.getElementById('btn-demo').addEventListener('click', async () => {
+  const r = await fetch('/api/demo?profile=' + prof()); const d = await r.json();
+  document.getElementById('status').textContent = 'Loaded DEMO_REPLAY Showcase (4 canonical Solana cases)';
+  renderReports(d.reports || []);
+  renderChart(d.candles || [], 'DEMO_REPLAY 15m Candles · Organic Reference');
+});
+document.getElementById('btn-backtest').addEventListener('click', async () => {
+  const q = document.getElementById('inspect-q').value.trim(); if (!q) return;
+  const r = await fetch('/api/backtest?query=' + encodeURIComponent(q)); const d = await r.json();
+  if (!d.ok) { document.getElementById('status').textContent = 'Backtest error: ' + d.error; return; }
+  const b = d.backtest || {};
+  renderChart(d.candles || [], `${d.pool_name} (${d.dex}) · Trades=${b.trades} · WinRate=${b.win_rate_pct ?? '—'}% · Strategy=${b.strategy_return_pct}% vs B&H=${b.buy_and_hold_pct}% (Alpha=${b.alpha_pct}%, MaxDD=${b.max_drawdown_pct}%)`);
+});
+document.getElementById('btn-compare').addEventListener('click', async () => {
+  const q = document.getElementById('inspect-q').value.trim(); if (!q) return;
+  const r = await fetch('/api/compare?query=' + encodeURIComponent(q) + '&profile=' + prof()); const d = await r.json();
+  document.getElementById('deep-panel').style.display = 'block';
+  document.getElementById('deep-body').innerHTML = `<pre class="box">${esc(JSON.stringify(d, null, 2))}</pre>`;
+});
+document.getElementById('btn-watch-add').addEventListener('click', async () => {
+  const q = document.getElementById('inspect-q').value.trim(); if (!q) return;
+  const r = await fetch('/api/watchlist?action=add&target=' + encodeURIComponent(q)); const d = await r.json();
+  document.getElementById('status').textContent = 'Added to Watchlist: ' + (d.target || q);
+});
+document.getElementById('btn-watch-check').addEventListener('click', async () => {
+  const r = await fetch('/api/watchlist?action=check&profile=' + prof()); const d = await r.json();
+  document.getElementById('status').textContent = `Watchlist checked ${d.checked_count} targets · alerts=${d.alerts_count}`;
+  document.getElementById('deep-panel').style.display = 'block';
+  document.getElementById('deep-body').innerHTML = `<pre class="box">${esc(JSON.stringify(d, null, 2))}</pre>`;
+});
+document.getElementById('btn-csv').addEventListener('click', () => {
+  const q = document.getElementById('inspect-q').value.trim();
+  window.location.href = q ? ('/api/export-csv?query=' + encodeURIComponent(q)) : '/api/export-csv?mode=trending';
+});
+document.getElementById('rows').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-idx]'); if (!btn) return;
+  const item = LAST_REPORTS[Number(btn.dataset.idx)]; if (!item) return;
+  document.getElementById('deep-panel').style.display = 'block';
+  document.getElementById('deep-body').innerHTML = `<strong>${esc(item.pool_name)}</strong> · Sub-scores L=${esc(item.liquidity_score)} F=${esc(item.flow_score)} C=${esc(item.clone_score)} S=${esc(item.stability_score)}<pre class="box">${esc(JSON.stringify(item, null, 2))}</pre>`;
+});
 document.getElementById('forecasts').addEventListener('click', async (ev) => {
-  const btn = ev.target.closest('button[data-verify]');
-  if (!btn) return;
+  const btn = ev.target.closest('button[data-verify]'); if (!btn) return;
   const r = await fetch('/api/verify?sha256=' + encodeURIComponent(btn.dataset.verify));
   const d = await r.json();
   document.getElementById('status').textContent = d.ok ? ('Proof VALID (SHA-256 + Ed25519): ' + d.forecast_sha256.slice(0,12)) : ('Proof FAILED: ' + (d.error || 'invalid'));
@@ -179,72 +283,108 @@ def serve_dashboard(
     port: int = 8787,
 ) -> None:
     """Запустить HTTP-сервер дашборда."""
+    watch = WatchlistStore(ledger.db_path)
 
     class Handler(BaseHTTPRequestHandler):
-        def _send_json(self, payload: dict, status: int = 200) -> None:
-            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        def _send_bytes(self, raw: bytes, content_type: str, status: int = 200, extra: dict[str, str] | None = None) -> None:
             self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Type", content_type)
             self.send_header("X-Content-Type-Options", "nosniff")
+            if extra:
+                for k, v in extra.items():
+                    self.send_header(k, v)
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
 
+        def _send_json(self, payload: dict, status: int = 200) -> None:
+            self._send_bytes(json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", status)
+
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)
-            if parsed.path == "/":
-                raw = HTML_PAGE.encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header(
-                    "Content-Security-Policy",
-                    "default-src 'self'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'",
-                )
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
-                return
-            if parsed.path == "/api/stats":
-                self._send_json(ledger.summary_stats())
-                return
-            if parsed.path == "/api/forecasts":
-                self._send_json({"forecasts": ledger.list_forecasts(50)})
-                return
-            if parsed.path == "/api/scan":
-                mode = "new" if (qs.get("mode") or [""])[0] == "new" else "trending"
-                commit = (qs.get("commit") or ["0"])[0] == "1"
-                with_sec = (qs.get("sec") or ["0"])[0] == "1"
-                out = scan_pools(client, ledger, mode=mode, limit=15, commit=commit, with_security=with_sec)
-                self._send_json(out)
-                return
-            if parsed.path == "/api/inspect":
-                q = (qs.get("query") or [""])[0]
-                commit = (qs.get("commit") or ["0"])[0] == "1"
-                with_sec = (qs.get("sec") or ["1"])[0] != "0"
-                try:
-                    out = inspect_target(q, client, ledger, commit=commit, with_security=with_sec, limit=8)
-                    self._send_json(out)
-                except ValueError as ve:
-                    self._send_json({"error": str(ve)}, status=400)
-                return
-            if parsed.path == "/api/verify":
-                sha = (qs.get("sha256") or [""])[0]
-                self._send_json(verify_forecast_proof(ledger, sha))
-                return
-            if parsed.path == "/api/export":
-                sha = (qs.get("sha256") or [""])[0]
-                try:
+            prof = (qs.get("profile") or ["BALANCED"])[0]
+            try:
+                if parsed.path == "/":
+                    self._send_bytes(
+                        HTML_PAGE.encode("utf-8"),
+                        "text/html; charset=utf-8",
+                        extra={"Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'"},
+                    )
+                    return
+                if parsed.path == "/api/health":
+                    self._send_json({"ok": True, "source": client.source_label, "cache": client.cache_stats()})
+                    return
+                if parsed.path == "/api/stats":
+                    self._send_json(ledger.summary_stats())
+                    return
+                if parsed.path == "/api/forecasts":
+                    self._send_json({"forecasts": ledger.list_forecasts(50)})
+                    return
+                if parsed.path == "/api/demo":
+                    self._send_json(run_demo_showcase(profile=prof))
+                    return
+                if parsed.path == "/api/scan":
+                    mode = "new" if (qs.get("mode") or [""])[0] == "new" else "trending"
+                    commit = (qs.get("commit") or ["0"])[0] == "1"
+                    with_sec = (qs.get("sec") or ["0"])[0] == "1"
+                    self._send_json(scan_pools(client, ledger, mode=mode, limit=15, commit=commit, with_security=with_sec, profile=prof))
+                    return
+                if parsed.path == "/api/inspect":
+                    q = (qs.get("query") or [""])[0]
+                    commit = (qs.get("commit") or ["0"])[0] == "1"
+                    with_sec = (qs.get("sec") or ["1"])[0] != "0"
+                    self._send_json(inspect_target(q, client, ledger, commit=commit, with_security=with_sec, limit=8, profile=prof))
+                    return
+                if parsed.path == "/api/backtest":
+                    q = (qs.get("query") or [""])[0]
+                    self._send_json(backtest_target(q, client))
+                    return
+                if parsed.path == "/api/compare":
+                    q = (qs.get("query") or [""])[0]
+                    self._send_json(compare_dex_target(q, client, ledger, profile=prof))
+                    return
+                if parsed.path == "/api/merkle":
+                    anchor = (qs.get("anchor") or ["0"])[0] == "1"
+                    self._send_json(ledger.commit_merkle_batch(anchor_solana=anchor))
+                    return
+                if parsed.path == "/api/watchlist":
+                    act = (qs.get("action") or ["list"])[0]
+                    tgt = (qs.get("target") or [""])[0]
+                    if act == "add":
+                        self._send_json(watch.add_target(tgt))
+                    elif act == "remove":
+                        self._send_json({"removed": watch.remove_target(tgt)})
+                    elif act == "check":
+                        self._send_json(run_watchlist_check(client, ledger, watch, profile=prof))
+                    else:
+                        self._send_json({"targets": watch.list_targets(), "alerts": watch.list_alerts()})
+                    return
+                if parsed.path == "/api/export-csv":
+                    q = (qs.get("query") or [""])[0]
+                    out = inspect_target(q, client, ledger, limit=8, profile=prof) if q else scan_pools(client, ledger, limit=15, profile=prof)
+                    csv_txt = export_reports_csv(out.get("reports") or [])
+                    self._send_bytes(csv_txt.encode("utf-8"), "text/csv; charset=utf-8", extra={"Content-Disposition": 'attachment; filename="truth_guard_report.csv"'})
+                    return
+                if parsed.path == "/api/verify":
+                    sha = (qs.get("sha256") or [""])[0]
+                    self._send_json(verify_forecast_proof(ledger, sha))
+                    return
+                if parsed.path == "/api/export":
+                    sha = (qs.get("sha256") or [""])[0]
                     self._send_json(export_proof_bundle(ledger, sha))
-                except LookupError:
-                    self._send_json({"ok": False, "error": "forecast_not_found"}, status=404)
-                return
-            if parsed.path == "/api/resolve":
-                res = ledger.resolve_due_forecasts(client)
-                self._send_json({"attribution": "Data by CoinGecko API", "resolved_count": len(res), "stats": ledger.summary_stats()})
-                return
-            self._send_json({"error": "not_found"}, status=404)
+                    return
+                if parsed.path == "/api/resolve":
+                    res = ledger.resolve_due_forecasts(client)
+                    self._send_json({"attribution": "Data by CoinGecko API", "resolved_count": len(res), "stats": ledger.summary_stats()})
+                    return
+                self._send_json({"error": "not_found"}, status=404)
+            except ValueError as ve:
+                self._send_json({"error": str(ve)}, status=400)
+            except LookupError as le:
+                self._send_json({"ok": False, "error": str(le)}, status=404)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=500)
 
         def log_message(self, format: str, *args: object) -> None:
             return
