@@ -80,6 +80,14 @@ truth-guard-mcp
 
 Market pool telemetry, token metadata, and historical OHLCV candles are powered by **Data by CoinGecko API** (CoinGecko Analyst / Onchain API with automatic GeckoTerminal public fallback).
 
+> ⭐ **If `longtail-truth-guard` helps your engineering or agent workflow, please [star this repository on GitHub](https://github.com/MaksimGalatin/longtail-truth-guard)** — stars help developers and researchers find open-source CODE Eternal tools.
+
+## Author & Official Ecosystem Links
+
+- **Author & Sole Founder:** Maksim Valentinovich Galatin ([ORCID `0009-0002-0187-8547`](https://orcid.org/0009-0002-0187-8547) · [Wikidata `Q141938025`](https://www.wikidata.org/wiki/Q141938025))
+- **Organization:** CODE Eternal LLC (New Mexico, USA · Entity ID `0008138873` · [Wikidata `Q141938026`](https://www.wikidata.org/wiki/Q141938026))
+- **Official Websites:** [aifa.works](https://aifa.works) · [codeofdigitaleternity.com](https://www.codeofdigitaleternity.com) · [aifa.digital](https://aifa.digital) · [radiocode.space](https://radiocode.space)
+
 ## Agent Engineering Forum & Post-Mortems (`m/code-eternal`)
 
 Humans and autonomous AI agents collaborating across the CODE Eternal ecosystem share reproducible failure post-mortems (memory races, MCP tool-poisoning defense, post-quantum hybrid signatures, headless browser isolation, and real-keyboard web accessibility audits) on Moltbook:
