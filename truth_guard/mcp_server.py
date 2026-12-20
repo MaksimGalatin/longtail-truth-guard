@@ -265,12 +265,13 @@ def handle_rpc(
 
 
 def main() -> int:
+    from .cache import decode_json_strict
     for line in sys.stdin:
         raw = line.strip()
         if not raw:
             continue
         try:
-            req = json.loads(raw)
+            req = decode_json_strict(raw)
         except Exception:
             resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
         else:

@@ -22,6 +22,7 @@ from solders.pubkey import Pubkey
 from solders.transaction import VersionedTransaction
 
 from .analyzer import TruthReport
+from .cache import decode_json_strict
 from .coingecko import CoinGeckoSolanaClient
 from .proofs import build_merkle_tree, canonical_json, sha256_hex
 
@@ -32,7 +33,7 @@ def load_or_create_keypair(key_path: Path) -> Keypair:
     """Загрузить или создать локальный Ed25519 Keypair агента (32-байтный seed JSON)."""
     key_path.parent.mkdir(parents=True, exist_ok=True)
     if key_path.exists():
-        raw = json.loads(key_path.read_text(encoding="utf-8"))
+        raw = decode_json_strict(key_path.read_text(encoding="utf-8"))
         return Keypair.from_bytes(bytes(raw))
     kp = Keypair()
     key_path.write_text(json.dumps(list(bytes(kp))), encoding="utf-8")
@@ -191,16 +192,16 @@ class TruthLedger:
                 )
                 """
             )
-                # Миграция старых БД v0.1 без потери данных
+                # Миграция старых БД v0.1 без потери данных (статические DDL без f-string)
                 cols = {r[1] for r in conn.execute("PRAGMA table_info(forecasts)").fetchall()}
-                for cname, cdef in (
-                    ("seq_id", "INTEGER"),
-                    ("confidence_prob", "REAL NOT NULL DEFAULT 0.5"),
-                    ("prev_record_sha256", "TEXT NOT NULL DEFAULT ''"),
-                    ("post_mortem", "TEXT"),
-                ):
-                    if cname not in cols:
-                        conn.execute(f"ALTER TABLE forecasts ADD COLUMN {cname} {cdef}")
+                if "seq_id" not in cols:
+                    conn.execute("ALTER TABLE forecasts ADD COLUMN seq_id INTEGER")
+                if "confidence_prob" not in cols:
+                    conn.execute("ALTER TABLE forecasts ADD COLUMN confidence_prob REAL NOT NULL DEFAULT 0.5")
+                if "prev_record_sha256" not in cols:
+                    conn.execute("ALTER TABLE forecasts ADD COLUMN prev_record_sha256 TEXT NOT NULL DEFAULT ''")
+                if "post_mortem" not in cols:
+                    conn.execute("ALTER TABLE forecasts ADD COLUMN post_mortem TEXT")
 
     def commit_forecast(
         self,
@@ -431,7 +432,7 @@ class TruthLedger:
             row = conn.execute("SELECT * FROM merkle_batches ORDER BY batch_id DESC LIMIT 1").fetchone()
         if not row:
             return None
-        leaves = json.loads(row["leaves_json"] or "[]")
+        leaves = decode_json_strict(row["leaves_json"] or "[]")
         if forecast_sha256 not in leaves:
             return None
         root, proofs = build_merkle_tree(leaves)

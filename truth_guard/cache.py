@@ -11,6 +11,24 @@ from pathlib import Path
 from typing import Any
 
 
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for key, val in pairs:
+        if key in obj:
+            raise ValueError(f"Duplicate JSON key: {key!r}")
+        obj[key] = val
+    return obj
+
+
+def _reject_nonfinite(token: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant: {token!r}")
+
+
+def decode_json_strict(raw: str | bytes) -> Any:
+    text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
+    return json.loads(text, object_pairs_hook=_reject_duplicate_keys, parse_constant=_reject_nonfinite)
+
+
 @dataclass(slots=True)
 class CacheEntry:
     value: Any
@@ -37,7 +55,7 @@ class TTLCache:
         try:
             wall_now = time.time()
             mono_now = time.monotonic()
-            raw = json.loads(self.disk_path.read_text(encoding="utf-8"))
+            raw = decode_json_strict(self.disk_path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 for k, v in raw.items():
                     if isinstance(v, dict) and float(v.get("exp_wall", 0)) > wall_now:

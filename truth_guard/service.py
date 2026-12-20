@@ -301,12 +301,13 @@ def export_proof_bundle(ledger: TruthLedger, sha256_prefix: str) -> dict[str, An
     row = rows[0]
     ver = verify_forecast_proof(ledger, row["forecast_sha256"])
     merkle = ledger.get_merkle_proof(row["forecast_sha256"])
+    from .cache import decode_json_strict
     bundle = {
         "bundle_version": "LTTG-PROOF-1.0",
         "attribution": "Data by CoinGecko API",
         "verification": ver,
         "canonical_json": row["canonical_json"],
-        "payload": json.loads(row["canonical_json"]),
+        "payload": decode_json_strict(row["canonical_json"]),
         "forecast": {
             "forecast_sha256": row["forecast_sha256"],
             "signer_pubkey": row["signer_pubkey"],

@@ -197,7 +197,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "verify":
         if args.file:
-            receipt = json.loads(Path(args.file).read_text(encoding="utf-8"))
+            from .cache import decode_json_strict
+            receipt = decode_json_strict(Path(args.file).read_text(encoding="utf-8"))
             ver = verify_receipt_offline(receipt)
             print(json.dumps(ver, ensure_ascii=False, indent=2))
             return 0 if ver.get("valid") else 2
