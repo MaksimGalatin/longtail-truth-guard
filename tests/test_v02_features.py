@@ -328,7 +328,7 @@ def test_live_http_dashboard_endpoints_roundtrip(tmp_path: Path) -> None:
     try:
         lg = TruthLedger(tmp_path / "web.db")
         cg = CoinGeckoSolanaClient(api_key="", use_cache=True)
-        srv.serve_dashboard(client=cg, ledger=lg, host="127.0.0.1", port=0)
+        srv.serve_dashboard(client=cg, ledger=lg, host="127.0.0.1", port=0, key="owner-key-for-tests")
         http_srv: ThreadingHTTPServer = bound["srv"]  # type: ignore[assignment]
         t = threading.Thread(target=orig_cls.serve_forever, args=(http_srv,), daemon=True)
         t.start()
@@ -346,8 +346,19 @@ def test_live_http_dashboard_endpoints_roundtrip(tmp_path: Path) -> None:
             r_demo = httpx.get(f"{base}/api/demo?profile=CONSERVATIVE", timeout=5.0)
             assert r_demo.status_code == 200 and r_demo.json()["mode"] == "DEMO_REPLAY"
 
-            r_merkle = httpx.get(f"{base}/api/merkle", timeout=5.0)
+            own = {"X-Truth-Guard-Key": "owner-key-for-tests"}
+            for path in ("/api/merkle", "/api/merkle?anchor=1", "/api/resolve", "/api/watchlist?action=add&target=X",
+                         "/api/watchlist?action=remove&target=X", "/api/watchlist?action=check", "/api/scan?commit=1", "/api/inspect?query=X&commit=1"):
+                assert httpx.get(base + path, timeout=5.0).status_code == 403, path
+                assert httpx.post(base + path, timeout=5.0).status_code == 403, path
+                assert httpx.get(base + path, headers=own, timeout=5.0).status_code == 403, path      # ссылка с картинки не меняет журнал
+                assert httpx.post(base + path, headers={"X-Truth-Guard-Key": "wrong"}, timeout=5.0).status_code == 403, path
+            assert lg.get_merkle_proof("x") is None and httpx.get(f"{base}/api/watchlist", timeout=5.0).json()["targets"] == []
+
+            r_merkle = httpx.post(f"{base}/api/merkle", headers=own, timeout=5.0)
             assert r_merkle.status_code == 200 and "merkle_root" in r_merkle.json()
+            r_anchor = httpx.post(f"{base}/api/merkle?anchor=1", headers=own, timeout=5.0)
+            assert r_anchor.status_code == 403 and "ALLOW_ANCHOR" in r_anchor.json()["error"]
         finally:
             http_srv.shutdown()
             http_srv.server_close()

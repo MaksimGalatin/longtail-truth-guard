@@ -2,13 +2,16 @@
 """Локальный веб-дашборд LongTail Truth Guard (только стандартный http.server, SVG OHLCV, без XSS)."""
 from __future__ import annotations
 
+import hmac
 import json
+import os
+import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from .coingecko import CoinGeckoSolanaClient
 from .demo import run_demo_showcase
-from .ledger import TruthLedger
+from .ledger import TruthLedger, anchoring_allowed
 from .service import (
     backtest_target,
     compare_dex_target,
@@ -163,6 +166,18 @@ function renderReports(reports) {
     </tr>`;
   }).join('');
 }
+// Ключ владельца приходит в адресе после «#» (в журналы сервера он не попадает) и живёт только в этой вкладке.
+const KEY = (() => {
+  const m = /(?:^#|&)key=([A-Za-z0-9_-]+)/.exec(location.hash);
+  if (m) { sessionStorage.setItem('ltg-key', m[1]); history.replaceState(null, '', location.pathname); }
+  return sessionStorage.getItem('ltg-key') || '';
+})();
+async function act(url) {
+  const r = await fetch(url, { method: 'POST', headers: { 'X-Truth-Guard-Key': KEY } });
+  const d = await r.json();
+  if (r.status === 403) { document.getElementById('status').textContent = d.error; throw new Error(d.error); }
+  return d;
+}
 async function loadStats() {
   const r = await fetch('/api/stats'); const d = await r.json();
   document.getElementById('stats').innerHTML = `
@@ -194,8 +209,8 @@ function prof() { return encodeURIComponent(document.getElementById('sel-profile
 async function runScan(mode, commit) {
   const sec = document.getElementById('chk-sec').checked ? '1' : '0';
   document.getElementById('status').textContent = 'Fetching CoinGecko Solana data...';
-  const r = await fetch(`/api/scan?mode=${encodeURIComponent(mode)}&commit=${commit?'1':'0'}&sec=${sec}&profile=${prof()}`);
-  const d = await r.json();
+  const url = `/api/scan?mode=${encodeURIComponent(mode)}&commit=${commit?'1':'0'}&sec=${sec}&profile=${prof()}`;
+  const d = commit ? await act(url) : await (await fetch(url)).json();
   const lift = d.noise_lift ? ` · Filtered ${d.noise_lift.filtered_noise_count}/${d.noise_lift.raw_count} noise pools (+${d.noise_lift.quality_lift_points} score lift)` : '';
   document.getElementById('status').textContent = 'Source: ' + (d.source || '') + lift + (d.committed_count ? ' · signed ' + d.committed_count : '');
   renderReports(d.reports || []);
@@ -215,12 +230,12 @@ document.getElementById('btn-new').addEventListener('click', () => runScan('new'
 document.getElementById('btn-commit').addEventListener('click', () => runScan('trending', true));
 document.getElementById('btn-inspect').addEventListener('click', runInspect);
 document.getElementById('btn-resolve').addEventListener('click', async () => {
-  const r = await fetch('/api/resolve'); const d = await r.json();
+  const d = await act('/api/resolve');
   document.getElementById('status').textContent = 'Resolved: ' + d.resolved_count;
   loadStats();
 });
 document.getElementById('btn-merkle').addEventListener('click', async () => {
-  const r = await fetch('/api/merkle'); const d = await r.json();
+  const d = await act('/api/merkle');
   document.getElementById('status').textContent = `Merkle Batch #${d.batch_id}: root=${String(d.merkle_root||'').slice(0,16)}… (${d.leaves_count} leaves)`;
 });
 document.getElementById('btn-demo').addEventListener('click', async () => {
@@ -244,11 +259,11 @@ document.getElementById('btn-compare').addEventListener('click', async () => {
 });
 document.getElementById('btn-watch-add').addEventListener('click', async () => {
   const q = document.getElementById('inspect-q').value.trim(); if (!q) return;
-  const r = await fetch('/api/watchlist?action=add&target=' + encodeURIComponent(q)); const d = await r.json();
+  const d = await act('/api/watchlist?action=add&target=' + encodeURIComponent(q));
   document.getElementById('status').textContent = 'Added to Watchlist: ' + (d.target || q);
 });
 document.getElementById('btn-watch-check').addEventListener('click', async () => {
-  const r = await fetch('/api/watchlist?action=check&profile=' + prof()); const d = await r.json();
+  const d = await act('/api/watchlist?action=check&profile=' + prof());
   document.getElementById('status').textContent = `Watchlist checked ${d.checked_count} targets · alerts=${d.alerts_count}`;
   document.getElementById('deep-panel').style.display = 'block';
   document.getElementById('deep-body').innerHTML = `<pre class="box">${esc(JSON.stringify(d, null, 2))}</pre>`;
@@ -281,9 +296,17 @@ def serve_dashboard(
     ledger: TruthLedger,
     host: str = "127.0.0.1",
     port: int = 8787,
+    key: str | None = None,
 ) -> None:
-    """Запустить HTTP-сервер дашборда."""
+    """Запустить HTTP-сервер дашборда.
+
+    Смотреть можно всем, кто видит порт. Менять журнал (подписать, сверить, собрать корень, список наблюдения) —
+    только с ключом владельца: он печатается при запуске в ссылке. Якорь в Solana стоит комиссии, поэтому для него
+    владелец ещё и включает TRUTH_GUARD_ALLOW_ANCHOR=1; сутки ограничены лимитом в самом журнале."""
     watch = WatchlistStore(ledger.db_path)
+    owner_key = key or os.environ.get("TRUTH_GUARD_KEY", "").strip() or secrets.token_urlsafe(24)
+    if len(owner_key) < 16:
+        raise ValueError("TRUTH_GUARD_KEY must be at least 16 characters")
 
     class Handler(BaseHTTPRequestHandler):
         def _send_bytes(self, raw: bytes, content_type: str, status: int = 200, extra: dict[str, str] | None = None) -> None:
@@ -300,10 +323,29 @@ def serve_dashboard(
         def _send_json(self, payload: dict, status: int = 200) -> None:
             self._send_bytes(json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", status)
 
+        def _changes(self, path: str, qs: dict[str, list[str]]) -> bool:
+            """Меняет ли запрос журнал или список наблюдения."""
+            return (
+                path in ("/api/merkle", "/api/resolve")
+                or (path in ("/api/scan", "/api/inspect") and (qs.get("commit") or ["0"])[0] == "1")
+                or (path == "/api/watchlist" and (qs.get("action") or ["list"])[0] != "list")
+            )
+
+        def do_POST(self) -> None:
+            self._route()
+
         def do_GET(self) -> None:
+            self._route()
+
+        def _route(self) -> None:
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)
             prof = (qs.get("profile") or ["BALANCED"])[0]
+            if self._changes(parsed.path, qs):
+                given = self.headers.get("X-Truth-Guard-Key") or ""
+                if self.command != "POST" or not hmac.compare_digest(given.encode(), owner_key.encode()):
+                    self._send_json({"error": "Only the owner can change the ledger: open the link printed when the server started."}, status=403)
+                    return
             try:
                 if parsed.path == "/":
                     self._send_bytes(
@@ -346,6 +388,9 @@ def serve_dashboard(
                     return
                 if parsed.path == "/api/merkle":
                     anchor = (qs.get("anchor") or ["0"])[0] == "1"
+                    if anchor and not anchoring_allowed():
+                        self._send_json({"error": "Solana anchoring costs a fee and is off: start with TRUTH_GUARD_ALLOW_ANCHOR=1"}, status=403)
+                        return
                     self._send_json(ledger.commit_merkle_batch(anchor_solana=anchor))
                     return
                 if parsed.path == "/api/watchlist":
@@ -383,12 +428,17 @@ def serve_dashboard(
                 self._send_json({"error": str(ve)}, status=400)
             except LookupError as le:
                 self._send_json({"ok": False, "error": str(le)}, status=404)
-            except Exception as exc:
-                self._send_json({"error": str(exc)}, status=500)
+            except PermissionError as pe:
+                self._send_json({"error": str(pe)}, status=403)
+            except Exception as exc:   # подробности — владельцу в консоль, а не посетителю
+                print(f"error on {parsed.path}: {type(exc).__name__}: {exc}")
+                self._send_json({"error": "internal_error"}, status=500)
 
         def log_message(self, format: str, *args: object) -> None:
             return
 
     server = ThreadingHTTPServer((host, port), Handler)
-    print(f"LongTail Truth Guard dashboard: http://{host}:{port} (Data by CoinGecko API)")
+    shown = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+    print(f"LongTail Truth Guard dashboard: http://{shown}:{port}/#key={owner_key} (Data by CoinGecko API)", flush=True)
+    print("This link lets you change the ledger. Without the key the page is read-only.", flush=True)
     server.serve_forever()

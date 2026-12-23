@@ -62,7 +62,7 @@ def verify_merkle_proof(leaf_hex: str, merkle_root: str, siblings: list[str]) ->
     return cur == merkle_root.lower()
 
 
-def verify_receipt_offline(receipt: dict[str, Any]) -> dict[str, Any]:
+def verify_receipt_offline(receipt: dict[str, Any], expected_signer: str | None = None) -> dict[str, Any]:
     """Автономно проверяет экспортную квитанцию (SHA-256, Ed25519 подпись и опционально Merkle Proof)."""
     payload = receipt.get("payload")
     forecast = receipt.get("forecast") or {}
@@ -88,7 +88,10 @@ def verify_receipt_offline(receipt: dict[str, Any]) -> dict[str, Any]:
     if isinstance(merkle_root, str) and isinstance(merkle_proof, list):
         merkle_ok = verify_merkle_proof(expected_sha, merkle_root, [str(x) for x in merkle_proof])
 
-    all_ok = sha_ok and sig_ok and (merkle_ok is not False)
+    # Ключ в квитанции вписывает тот, кто её сделал: он доказывает целостность, но не автора. Автора подтверждает
+    # только ключ, полученный отдельно, — expected_signer.
+    signer_ok = None if not expected_signer else forecast.get("signer_pubkey") == expected_signer
+    all_ok = sha_ok and sig_ok and (merkle_ok is not False) and (signer_ok is not False)
     return {
         "valid": all_ok,
         "sha256_match": sha_ok,
@@ -96,4 +99,6 @@ def verify_receipt_offline(receipt: dict[str, Any]) -> dict[str, Any]:
         "merkle_valid": merkle_ok,
         "forecast_sha256": expected_sha,
         "signer_pubkey": forecast.get("signer_pubkey"),
+        "signer_trusted": signer_ok,
+        "note": None if signer_ok else ("signed by a different key than expected" if signer_ok is False else "content and signature are intact; the author is not confirmed: pass the signer key you trust"),
     }

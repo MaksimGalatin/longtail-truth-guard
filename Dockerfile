@@ -6,7 +6,7 @@ COPY truth_guard ./truth_guard
 
 RUN pip install --no-cache-dir -e .
 
-ENV TRUTH_GUARD_DB=/data/truth_guard.db
+ENV TRUTH_GUARD_DB=/data/truth_guard.db PYTHONUNBUFFERED=1
 VOLUME ["/data"]
 EXPOSE 8787
 

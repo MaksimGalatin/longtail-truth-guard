@@ -2,10 +2,13 @@ services:
   dashboard:
     build: .
     ports:
-      - "8787:8787"
+      - "127.0.0.1:8787:8787"   # only this computer; put a proxy with sign-in in front to open it wider
     environment:
       - COINGECKO_API_KEY=${COINGECKO_API_KEY:-}
       - SOLANA_MAINNET_RPC_URL=${SOLANA_MAINNET_RPC_URL:-https://api.mainnet-beta.solana.com}
       - TRUTH_GUARD_DB=/data/truth_guard.db
+      - TRUTH_GUARD_KEY=${TRUTH_GUARD_KEY:-}             # owner key; empty = a new one is printed on every start
+      - TRUTH_GUARD_ALLOW_ANCHOR=${TRUTH_GUARD_ALLOW_ANCHOR:-0}   # 1 = the page and agents may anchor (costs a fee)
+      - TRUTH_GUARD_ANCHOR_DAILY_LIMIT=${TRUTH_GUARD_ANCHOR_DAILY_LIMIT:-10}
     volumes:
       - ./data:/data

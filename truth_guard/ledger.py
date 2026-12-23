@@ -26,6 +26,7 @@ from .cache import decode_json_strict
 from .coingecko import CoinGeckoSolanaClient
 from .proofs import build_merkle_tree, canonical_json, sha256_hex
 
+DEVNET_RPC = "https://api.devnet.solana.com"
 MEMO_PROGRAM_ID = Pubkey.from_string("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr")
 
 
@@ -33,11 +34,32 @@ def load_or_create_keypair(key_path: Path) -> Keypair:
     """Загрузить или создать локальный Ed25519 Keypair агента (32-байтный seed JSON)."""
     key_path.parent.mkdir(parents=True, exist_ok=True)
     if key_path.exists():
+        if os.name == "posix" and key_path.stat().st_mode & 0o077:  # ключ старой версии открыт другим — закрываем
+            os.chmod(key_path, 0o600)
         raw = decode_json_strict(key_path.read_text(encoding="utf-8"))
         return Keypair.from_bytes(bytes(raw))
     kp = Keypair()
-    key_path.write_text(json.dumps(list(bytes(kp))), encoding="utf-8")
+    # Права «только владелец» ставятся в момент создания: раньше ключ ложился с обычными правами и его читал любой.
+    try:
+        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:  # второй процесс создал ключ раньше — подписываем одним и тем же
+        return load_or_create_keypair(key_path)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(list(bytes(kp))))
     return kp
+
+
+def anchor_daily_limit() -> int:
+    """Сколько якорей в сутки можно отправить в Solana: каждый стоит комиссию (TRUTH_GUARD_ANCHOR_DAILY_LIMIT, обычно 10)."""
+    try:
+        return max(0, int(os.environ.get("TRUTH_GUARD_ANCHOR_DAILY_LIMIT", "10")))
+    except ValueError:
+        return 0
+
+
+def anchoring_allowed() -> bool:
+    """Якорь тратит деньги кошелька, поэтому для страницы и агентов он выключен, пока владелец не включит его сам."""
+    return os.environ.get("TRUTH_GUARD_ALLOW_ANCHOR", "").strip() == "1"
 
 
 def build_solana_memo_tx(kp: Keypair, memo_text: str, recent_blockhash_b58: str) -> VersionedTransaction:
@@ -106,9 +128,29 @@ class ForecastRecord:
     post_mortem: str | None = None
 
 
-def verify_solana_memo_tx(tx_sig: str, expected_substring: str, rpc_url: str | None = None) -> dict[str, Any]:
-    """Проверяет через Solana RPC getTransaction, что Memo-якорь действительно попал в блокчейн."""
-    rpc = (rpc_url or os.environ.get("SOLANA_RPC_URL", "https://api.devnet.solana.com")).strip()
+def check_memo_transaction(result: Any, expected_memo: str, signer: str) -> dict[str, Any]:
+    """Разбирает ответ getTransaction (jsonParsed). Якорь верен, только если транзакция успешна, подписана нашим
+    ключом и в ней есть команда программы Memo с точно этим текстом.
+
+    Раньше хватало, чтобы строка встретилась где угодно в ответе: подошла бы и неудавшаяся транзакция, и чужая."""
+    if not isinstance(result, dict):
+        return {"verified": False, "error": "Transaction not found or unconfirmed"}
+    meta = result.get("meta")
+    if not isinstance(meta, dict) or "err" not in meta or meta["err"] is not None:
+        return {"verified": False, "error": "Transaction failed or its status is unknown"}
+    message = (result.get("transaction") or {}).get("message") or {}
+    signers = {str(k.get("pubkey")) for k in message.get("accountKeys") or [] if isinstance(k, dict) and k.get("signer") is True}
+    if not signer or signer not in signers:
+        return {"verified": False, "error": "Transaction is not signed by the forecast key"}
+    memos = [ix.get("parsed") for ix in message.get("instructions") or [] if isinstance(ix, dict) and ix.get("programId") == str(MEMO_PROGRAM_ID)]
+    if expected_memo not in memos:
+        return {"verified": False, "error": "No Memo instruction with exactly this text"}
+    return {"verified": True, "slot": result.get("slot"), "block_time": result.get("blockTime")}
+
+
+def verify_solana_memo_tx(tx_sig: str, expected_memo: str, signer: str, rpc_url: str | None = None) -> dict[str, Any]:
+    """Спрашивает у Solana RPC окончательную (finalized) транзакцию и проверяет статус, подписанта и текст Memo."""
+    rpc = (rpc_url or os.environ.get("SOLANA_RPC_URL", DEVNET_RPC)).strip()
     try:
         with httpx.Client(timeout=10.0) as client:
             resp = client.post(
@@ -117,20 +159,19 @@ def verify_solana_memo_tx(tx_sig: str, expected_substring: str, rpc_url: str | N
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "getTransaction",
-                    "params": [tx_sig, {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}],
+                    "params": [tx_sig, {"encoding": "jsonParsed", "commitment": "finalized", "maxSupportedTransactionVersion": 0}],
                 },
             )
             if resp.status_code != 200:
-                return {"verified": False, "error": f"RPC HTTP {resp.status_code}"}
-            res = (resp.json() or {}).get("result")
-            if not res:
-                return {"verified": False, "error": "Transaction not found or unconfirmed"}
-            raw_txt = json.dumps(res, ensure_ascii=False)
-            logs = (res.get("meta") or {}).get("logMessages") or []
-            matched = expected_substring in raw_txt or any(expected_substring in str(l) for l in logs)
-            return {"verified": matched, "slot": res.get("slot"), "tx_sig": tx_sig}
+                return {"verified": False, "tx_sig": tx_sig, "error": f"RPC HTTP {resp.status_code}"}
+            return {**check_memo_transaction((resp.json() or {}).get("result"), expected_memo, signer), "tx_sig": tx_sig}
     except Exception as exc:
-        return {"verified": False, "error": str(exc)}
+        return {"verified": False, "tx_sig": tx_sig, "error": str(exc)}
+
+
+def forecast_memo(digest: str, deadline: datetime) -> str:
+    """Текст якоря прогноза: один и тот же при отправке и при проверке."""
+    return f"LTTG:v1:{digest}:{int(deadline.timestamp())}"
 
 
 class TruthLedger:
@@ -192,6 +233,9 @@ class TruthLedger:
                 )
                 """
             )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS anchor_spend (id INTEGER PRIMARY KEY AUTOINCREMENT, memo TEXT NOT NULL, created_at_utc TEXT NOT NULL, solana_tx TEXT)"
+                )
                 # Миграция старых БД v0.1 без потери данных (статические DDL без f-string)
                 cols = {r[1] for r in conn.execute("PRAGMA table_info(forecasts)").fetchall()}
                 if "seq_id" not in cols:
@@ -202,6 +246,34 @@ class TruthLedger:
                     conn.execute("ALTER TABLE forecasts ADD COLUMN prev_record_sha256 TEXT NOT NULL DEFAULT ''")
                 if "post_mortem" not in cols:
                     conn.execute("ALTER TABLE forecasts ADD COLUMN post_mortem TEXT")
+
+    @contextlib.contextmanager
+    def _exclusive(self):
+        """Прочитать и записать под одним замком: два запроса сразу больше не получают одно и то же «предыдущее звено»."""
+        with self._connect() as conn:
+            conn.isolation_level = None
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            conn.execute("COMMIT")
+
+    def _anchor(self, memo: str, rpc_url: str | None) -> str:
+        """Отправляет якорь в пределах суточного лимита. Место занимается ДО отправки: неудачная попытка тоже могла
+        стоить комиссии, поэтому назад оно не возвращается."""
+        limit = anchor_daily_limit()
+        since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        with self._exclusive() as conn:
+            used = conn.execute("SELECT COUNT(*) FROM anchor_spend WHERE created_at_utc > ?", (since,)).fetchone()[0]
+            if used >= limit:
+                raise PermissionError(f"Solana anchor limit reached: {used} of {limit} in 24 hours (TRUTH_GUARD_ANCHOR_DAILY_LIMIT)")
+            slot = conn.execute("INSERT INTO anchor_spend (memo, created_at_utc) VALUES (?, ?)", (memo, datetime.now(timezone.utc).isoformat())).lastrowid
+        tx = send_solana_memo(self.keypair, memo, rpc_url or os.environ.get("SOLANA_RPC_URL", DEVNET_RPC))
+        with self._exclusive() as conn:
+            conn.execute("UPDATE anchor_spend SET solana_tx = ? WHERE id = ?", (tx, slot))
+        return tx
 
     def commit_forecast(
         self,
@@ -229,55 +301,54 @@ class TruthLedger:
             "deadline_utc": deadline.isoformat(),
             "data_attribution": "Data by CoinGecko API",
         }
-        with self._connect() as conn:
-            with conn:
-                last_row = conn.execute(
-                    "SELECT seq_id, forecast_sha256 FROM forecasts ORDER BY COALESCE(seq_id, rowid) DESC LIMIT 1"
-                ).fetchone()
-                next_seq = (int(last_row["seq_id"] or 0) + 1) if last_row else 1
-                prev_sha = str(last_row["forecast_sha256"]) if last_row else ("0" * 64)
+        # Сначала запись в журнал, потом якорь: сбой сети Solana больше не теряет подписанный прогноз.
+        with self._exclusive() as conn:
+            last_row = conn.execute(
+                "SELECT seq_id, forecast_sha256 FROM forecasts ORDER BY COALESCE(seq_id, rowid) DESC LIMIT 1"
+            ).fetchone()
+            next_seq = (int(last_row["seq_id"] or 0) + 1) if last_row else 1
+            prev_sha = str(last_row["forecast_sha256"]) if last_row else ("0" * 64)
 
-                # Включаем prev_record_sha256 в подписываемый канонический JSON (tamper-evident цепочка!)
-                payload["prev_record_sha256"] = prev_sha
-                payload["confidence_prob"] = report.confidence_prob
-                canon = canonical_json(payload)
-                digest = hashlib.sha256(canon.encode("utf-8")).hexdigest()
-                sig = str(self.keypair.sign_message(canon.encode("utf-8")))
+            # Включаем prev_record_sha256 в подписываемый канонический JSON (tamper-evident цепочка!)
+            payload["prev_record_sha256"] = prev_sha
+            payload["confidence_prob"] = report.confidence_prob
+            canon = canonical_json(payload)
+            digest = hashlib.sha256(canon.encode("utf-8")).hexdigest()
+            sig = str(self.keypair.sign_message(canon.encode("utf-8")))
 
-                solana_tx: str | None = None
-                if anchor_solana:
-                    url = rpc_url or os.environ.get("SOLANA_RPC_URL", "https://api.devnet.solana.com")
-                    memo = f"LTTG:v1:{digest}:{int(deadline.timestamp())}"
-                    solana_tx = send_solana_memo(self.keypair, memo, url)
-
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO forecasts (
-                    seq_id, forecast_sha256, pool_address, pool_name, verdict, expected_direction,
-                    truth_score, confidence_prob, prev_record_sha256, entry_price_usd, horizon_minutes,
-                    issued_at_utc, deadline_utc, canonical_json, signer_pubkey, signature_b58, solana_tx, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
-                """,
-                (
-                    next_seq,
-                    digest,
-                    report.pool_address,
-                    report.pool_name,
-                    report.verdict,
-                    report.expected_direction,
-                    report.truth_score,
-                    float(report.confidence_prob),
-                    prev_sha,
-                    report.price_usd,
-                    report.horizon_minutes,
-                    payload["issued_at_utc"],
-                    payload["deadline_utc"],
-                    canon,
-                    str(self.keypair.pubkey()),
-                    sig,
-                    solana_tx,
-                ),
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO forecasts (
+                seq_id, forecast_sha256, pool_address, pool_name, verdict, expected_direction,
+                truth_score, confidence_prob, prev_record_sha256, entry_price_usd, horizon_minutes,
+                issued_at_utc, deadline_utc, canonical_json, signer_pubkey, signature_b58, solana_tx, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
+            """,
+            (
+                next_seq,
+                digest,
+                report.pool_address,
+                report.pool_name,
+                report.verdict,
+                report.expected_direction,
+                report.truth_score,
+                float(report.confidence_prob),
+                prev_sha,
+                report.price_usd,
+                report.horizon_minutes,
+                payload["issued_at_utc"],
+                payload["deadline_utc"],
+                canon,
+                str(self.keypair.pubkey()),
+                sig,
+                None,
+            ),
             )
+        solana_tx: str | None = None
+        if anchor_solana:
+            solana_tx = self._anchor(forecast_memo(digest, deadline), rpc_url)
+            with self._exclusive() as conn:
+                conn.execute("UPDATE forecasts SET solana_tx = ? WHERE forecast_sha256 = ?", (solana_tx, digest))
         return ForecastRecord(
             forecast_sha256=digest,
             pool_address=report.pool_address,
@@ -408,8 +479,7 @@ class TruthLedger:
             root, proofs = build_merkle_tree(leaves)
             solana_tx: str | None = None
             if anchor_solana and leaves:
-                url = rpc_url or os.environ.get("SOLANA_RPC_URL", "https://api.devnet.solana.com")
-                solana_tx = send_solana_memo(self.keypair, f"LTTG:MERKLE:{root}:{len(leaves)}", url)
+                solana_tx = self._anchor(f"LTTG:MERKLE:{root}:{len(leaves)}", rpc_url)
             now_s = datetime.now(timezone.utc).isoformat()
             with conn:
                 cur = conn.execute(

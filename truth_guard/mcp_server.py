@@ -10,7 +10,7 @@ from typing import Any
 
 from .coingecko import CoinGeckoSolanaClient
 from .demo import run_demo_showcase
-from .ledger import TruthLedger
+from .ledger import TruthLedger, anchoring_allowed
 from .service import (
     backtest_target,
     compare_dex_target,
@@ -227,7 +227,10 @@ def handle_rpc(
                 profile=str(args.get("profile") or "BALANCED"),
             )
         elif name == "lttg_merkle_anchor":
-            out = lg.commit_merkle_batch(anchor_solana=bool(args.get("anchor_solana", False)))
+            want_anchor = args.get("anchor_solana") is True
+            if want_anchor and not anchoring_allowed():   # агент не решает за владельца, тратить ли его SOL
+                raise PermissionError("Solana anchoring costs a fee and is off: the owner turns it on with TRUTH_GUARD_ALLOW_ANCHOR=1")
+            out = lg.commit_merkle_batch(anchor_solana=want_anchor)
         elif name == "lttg_watchlist":
             ws = WatchlistStore(lg.db_path)
             act = str(args.get("action") or "list")

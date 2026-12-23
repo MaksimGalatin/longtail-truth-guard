@@ -115,6 +115,8 @@ def main(argv: list[str] | None = None) -> int:
     p_ver = sub.add_parser("verify", help="Проверить прогноз в БД или автономный JSON-файл квитанции")
     p_ver.add_argument("sha256", nargs="?", default="")
     p_ver.add_argument("--file", default="", help="Путь к JSON Proof Bundle для автономной проверки")
+    p_ver.add_argument("--signer", default="", help="Публичный ключ автора, которому вы доверяете (для --file)")
+    p_ver.add_argument("--on-chain", action="store_true", help="Проверить якорь в Solana: статус, подписант, текст Memo")
 
     p_exp = sub.add_parser("export", help="Выгрузить переносимый JSON Proof Bundle")
     p_exp.add_argument("sha256")
@@ -199,10 +201,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.file:
             from .cache import decode_json_strict
             receipt = decode_json_strict(Path(args.file).read_text(encoding="utf-8"))
-            ver = verify_receipt_offline(receipt)
+            ver = verify_receipt_offline(receipt, args.signer or None)
             print(json.dumps(ver, ensure_ascii=False, indent=2))
             return 0 if ver.get("valid") else 2
-        ver = verify_forecast_proof(ledger, args.sha256)
+        ver = verify_forecast_proof(ledger, args.sha256, on_chain=args.on_chain)
         print(json.dumps(ver, ensure_ascii=False, indent=2))
         return 1 if ver.get("error") == "forecast_not_found" else (0 if ver.get("ok") else 2)
 

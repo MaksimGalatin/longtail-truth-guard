@@ -20,7 +20,7 @@ from .analytics import (
 from .analyzer import TruthReport, analyze_pool, build_symbol_index
 from .coingecko import CoinGeckoSolanaClient, PoolSnapshot
 from .demo import run_demo_showcase
-from .ledger import TruthLedger, verify_solana_memo_tx
+from .ledger import TruthLedger, forecast_memo, verify_solana_memo_tx
 from .proofs import verify_receipt_offline
 from .security import TokenSecurityReport, inspect_solana_token_security
 from .watchlist import WatchlistStore
@@ -254,8 +254,8 @@ def run_watchlist_check(
     return {"checked_count": len(checked), "alerts_count": len(all_alerts), "checked": checked, "alerts": all_alerts}
 
 
-def verify_forecast_proof(ledger: TruthLedger, sha256_prefix: str) -> dict[str, Any]:
-    """Проверяет SHA-256 и криптографическую подпись Ed25519 сохранённого прогноза."""
+def verify_forecast_proof(ledger: TruthLedger, sha256_prefix: str, *, on_chain: bool = False) -> dict[str, Any]:
+    """Проверяет SHA-256 и подпись Ed25519 сохранённого прогноза; с on_chain — ещё и его якорь в Solana."""
     pref = str(sha256_prefix or "").strip().lower()
     if not pref:
         return {"ok": False, "error": "empty_sha256_prefix"}
@@ -275,6 +275,14 @@ def verify_forecast_proof(ledger: TruthLedger, sha256_prefix: str) -> dict[str, 
         sig_ok = False
 
     ok = (recomputed_sha == row["forecast_sha256"]) and bool(sig_ok)
+    anchor: dict[str, Any] | None = None
+    if on_chain:
+        if row["solana_tx"]:
+            memo = forecast_memo(str(row["forecast_sha256"]), datetime.fromisoformat(row["deadline_utc"]))
+            anchor = verify_solana_memo_tx(str(row["solana_tx"]), memo, str(row["signer_pubkey"]))
+        else:
+            anchor = {"verified": False, "error": "This forecast was not anchored"}
+        ok = ok and bool(anchor["verified"])
     return {
         "ok": ok,
         "forecast_sha256": row["forecast_sha256"],
@@ -288,6 +296,7 @@ def verify_forecast_proof(ledger: TruthLedger, sha256_prefix: str) -> dict[str, 
         "outcome": row["outcome"],
         "solana_tx": row["solana_tx"],
         "signer_pubkey": row["signer_pubkey"],
+        "anchor": anchor,
         "attribution": "Data by CoinGecko API",
     }
 

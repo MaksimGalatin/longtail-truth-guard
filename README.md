@@ -34,7 +34,7 @@ Most Solana long-tail scanners show trailing price tickers without filtering fak
 16. **Standalone Offline Proof Receipt Verifier** (`truth-guard verify --file receipt.json`).
 17. **Hash-Chained Audit Log (`prev_record_sha256`)** preventing silent backfill or deletion.
 18. **Automated Post-Mortem Failure Explainer** written on missed horizon targets.
-19. **On-Chain Solana Memo Verifier** (`getTransaction` check for anchored forecast hashes).
+19. **On-Chain Solana Memo Verifier** (`truth-guard verify <sha256> --on-chain`: the transaction must be finalized and successful, signed by the forecast key, and carry a Memo instruction with exactly this forecast).
 20. **Anomaly Watchlist & Webhook Alerts** (authority re-activation, `>= 30%` liquidity drop, score drops).
 21. **Interactive Zero-Dependency SVG OHLCV Chart** in the local dashboard (strict CSP preserved).
 22. **Expandable Deep-Dive Audit Cards** showing sub-scores `L/F/C/S` and full telemetry.
@@ -70,6 +70,9 @@ truth-guard merkle
 truth-guard stats
 
 # 5. Launch XSS-hardened web dashboard (http://127.0.0.1:8787)
+#    The start message prints a link with your owner key. Without the key the page is read-only.
+#    Anchoring on Solana costs a fee, so the page and MCP agents may do it only with TRUTH_GUARD_ALLOW_ANCHOR=1,
+#    and no more than TRUTH_GUARD_ANCHOR_DAILY_LIMIT times a day (10 by default).
 truth-guard serve
 
 # 6. Launch MCP stdio server for Claude / Cursor / Antigravity
