@@ -1,6 +1,6 @@
 # LongTail Truth Guard
 
-> **Commercial use is paid.** This project is free only for personal, non-commercial use. Any business use needs a paid written licence from CODE Eternal LLC, for example using its scores, alerts or signed forecasts in a trading desk, fund, agent or bot that a business runs or sells. Write to contact@codeofdigitaleternity.com with your company name and what you want to use it for. [Licence text](LICENSE)
+> **Commercial use is paid.** This project is free only for personal, non-commercial use. Any business use needs a paid written licence from CODE Eternal LLC, for example using its scores, alerts or signed forecasts in a trading desk, fund, agent or bot that a business runs or sells. **Price: US$100 per month for one company.** Write to contact@codeofdigitaleternity.com with your company name and what you want to use it for. [Licence text](LICENSE)
 
 > **Pre-Move Solana Long-Tail Token Risk, Clone/Homoglyph, Wash-Trading & On-Chain Audit Engine with Hash-Chained Ed25519 + Merkle Proofs**
 >
