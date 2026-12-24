@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Криптографический журнал прогнозов (Ed25519 + опциональный якорь Solana Memo) и сверка с фактом."""
 from __future__ import annotations
 

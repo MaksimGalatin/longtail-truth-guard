@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Детерминированный режим DEMO_REPLAY для быстрой оценки жюри (честно промаркирован как симуляция)."""
 from __future__ import annotations
 

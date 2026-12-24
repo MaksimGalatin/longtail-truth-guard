@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Комплексные тесты 30 возможностей LongTail Truth Guard v0.2 (аналитика, криптография, безопасность, MCP, Web)."""
 from __future__ import annotations
 

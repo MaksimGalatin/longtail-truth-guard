@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Локальный веб-дашборд LongTail Truth Guard (только стандартный http.server, SVG OHLCV, без XSS)."""
 from __future__ import annotations
 
@@ -108,7 +109,7 @@ HTML_PAGE = """<!doctype html>
     <thead><tr><th>Pool</th><th>Verdict</th><th>Issued (UTC)</th><th>Status</th><th>Proof</th></tr></thead>
     <tbody id="forecasts"><tr><td colspan="5" class="k">No forecasts committed yet.</td></tr></tbody>
   </table>
-  <footer>Data by CoinGecko API · Solana RPC (mint/freeze/Top-10/Metaplex) &amp; RugCheck · Hash-Chained Ed25519 + Merkle Tree proofs.</footer>
+  <footer>Data by CoinGecko API · Solana RPC (mint/freeze/Top-10/Metaplex) &amp; RugCheck · Hash-Chained Ed25519 + Merkle Tree proofs. Free for personal use and research, commercial use needs a paid licence: contact@codeofdigitaleternity.com</footer>
 </div>
 <script>
 let LAST_REPORTS = [];

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Watchlist и детектор аномалий (внезапное включение Mint/Freeze, сброс ликвидности, падение Truth Score) + Webhook."""
 from __future__ import annotations
 

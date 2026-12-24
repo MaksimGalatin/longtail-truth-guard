@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Дерево Меркла и автономная проверка криптографических квитанций прогнозов (Ed25519 + SHA-256)."""
 from __future__ import annotations
 

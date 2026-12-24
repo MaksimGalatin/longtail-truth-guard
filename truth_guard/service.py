@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Единый сервисный слой LongTail Truth Guard для CLI, HTTP-дашборда и MCP-сервера."""
 from __future__ import annotations
 

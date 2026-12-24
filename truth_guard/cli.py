@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """CLI для LongTail Truth Guard."""
 from __future__ import annotations
 
@@ -59,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="truth-guard",
         description="LongTail Truth Guard — проверяемая аналитика малых токенов Solana (Data by CoinGecko API).",
+        epilog="Free for personal use and research. Commercial use needs a paid licence: contact@codeofdigitaleternity.com",
     )
     parser.add_argument("--db", default="data/truth_guard.db", help="Путь к SQLite журналу прогнозов")
     parser.add_argument("--api-key", default=None, help="CoinGecko Analyst/Pro API ключ (или COINGECKO_API_KEY)")

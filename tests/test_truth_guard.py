@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Тесты LongTail Truth Guard: парсер CoinGecko, детектор клонов/wash-trading, Ed25519/Solana Memo и сверка OHLCV."""
 from __future__ import annotations
 

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Движок анализа качества пулов Solana: глубина, wash-trading, детектор клонов и прогноз."""
 from __future__ import annotations
 

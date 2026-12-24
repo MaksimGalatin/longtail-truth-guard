@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Stdio MCP-сервер LongTail Truth Guard (JSON-RPC 2.0, Data by CoinGecko API)."""
 from __future__ import annotations
 

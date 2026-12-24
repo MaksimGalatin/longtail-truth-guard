@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Бесплатная ончейн-проверка прав выпуска/заморозки и рисков минта Solana (RPC + RugCheck API)."""
 from __future__ import annotations
 

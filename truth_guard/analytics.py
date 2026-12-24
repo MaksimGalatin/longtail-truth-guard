@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Количественный анализ микроструктуры пулов Solana: гомоглифы, проскальзывание, сибилы, OHLCV-бэктест и Cross-DEX."""
 from __future__ import annotations
 

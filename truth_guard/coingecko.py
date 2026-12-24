@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Клиент CoinGecko Analyst / Onchain DEX API для сети Solana (с поддержкой публичного GeckoTerminal fallback)."""
 from __future__ import annotations
 

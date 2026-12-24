@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Якорь в Solana: кто может его заказать, сколько в сутки и что считается доказательством."""
 from __future__ import annotations
 

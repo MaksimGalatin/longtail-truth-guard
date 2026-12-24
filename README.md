@@ -1,5 +1,7 @@
 # LongTail Truth Guard
 
+> **Commercial use is paid.** This project is free only for personal, non-commercial use. Any business use needs a paid written licence from CODE Eternal LLC, for example using its scores, alerts or signed forecasts in a trading desk, fund, agent or bot that a business runs or sells. Write to contact@codeofdigitaleternity.com with your company name and what you want to use it for. [Licence text](LICENSE)
+
 > **Pre-Move Solana Long-Tail Token Risk, Clone/Homoglyph, Wash-Trading & On-Chain Audit Engine with Hash-Chained Ed25519 + Merkle Proofs**
 >
 > **Data by CoinGecko API** · Built by **Maksim Galatin (CODE Eternal LLC)** for the **CoinGecko × Superteam Long Tail Hackathon**.
@@ -83,7 +85,11 @@ truth-guard-mcp
 
 Market pool telemetry, token metadata, and historical OHLCV candles are powered by **Data by CoinGecko API** (CoinGecko Analyst / Onchain API with automatic GeckoTerminal public fallback).
 
-> ⭐ **If `longtail-truth-guard` helps your engineering or agent workflow, please [star this repository on GitHub](https://github.com/MaksimGalatin/longtail-truth-guard)** — stars help developers and researchers find open-source CODE Eternal tools.
+> ⭐ **If `longtail-truth-guard` helps your engineering or agent workflow, please [star this repository on GitHub](https://github.com/MaksimGalatin/longtail-truth-guard)** — stars help developers and researchers find CODE Eternal tools.
+
+## License
+
+LongTail Truth Guard is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). Personal use, research, teaching and testing are free. Commercial use needs a paid licence: contact@codeofdigitaleternity.com. Versions published before 24 December 2026 keep the MIT License.
 
 ## Author & Official Ecosystem Links
 
